@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess Game</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- Main Menu -->
+    <div id="main-menu" class="menu-screen">
+        <div class="menu-container">
+            <h1>Chess Game</h1>
+            <p class="subtitle">Choose Your Game Mode</p>
+            <div class="menu-buttons">
+                <button class="menu-btn" data-mode="classic">Classic Chess</button>
+                <button class="menu-btn" data-mode="snake">Snake Chess</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Connection Type Menu -->
+    <div id="connection-menu" class="menu-screen hidden">
+        <div class="menu-container">
+            <h2 id="mode-title">Classic Chess</h2>
+            <p class="subtitle">Choose Connection Type</p>
+            <div class="menu-buttons">
+                <button class="menu-btn" id="local-btn">Local Play</button>
+                <button class="menu-btn" id="online-btn">Online Play</button>
+            </div>
+            <button class="back-btn" id="back-to-main">← Back</button>
+        </div>
+    </div>
+
+    <!-- Online Setup Menu -->
+    <div id="online-menu" class="menu-screen hidden">
+        <div class="menu-container">
+            <h2>Online Play Setup</h2>
+            <div class="online-info">
+                <p>Share this link with your opponent:</p>
+                <div class="code-box">
+                    <input type="text" id="game-link" readonly>
+                    <button id="copy-link-btn">Copy</button>
+                </div>
+                <p class="wait-text">Waiting for opponent to join...</p>
+            </div>
+            <button class="menu-btn" id="start-online-btn">Start Game</button>
+            <button class="back-btn" id="back-to-connection">← Back</button>
+        </div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="game-screen" class="hidden">
+        <div class="container">
+            <h1 id="game-mode-title">Chess Game</h1>
+            <div class="game-info">
+                <div class="turn-indicator">
+                    <span id="current-turn">White's Turn</span>
+                </div>
+                <div class="button-group">
+                    <button id="reset-btn">New Game</button>
+                    <button id="menu-btn">Main Menu</button>
+                </div>
+            </div>
+            <div id="chessboard"></div>
+            <div id="message"></div>
+            <div id="snake-info" class="snake-info hidden">
+                <p>Snake Mode: <span id="snake-player"></span></p>
+                <p>King Location: <span id="king-location"></span></p>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
