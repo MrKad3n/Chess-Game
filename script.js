@@ -33,6 +33,13 @@ let snakePlayer = null; // 'white' or 'black'
 let snakeBody = []; // Array of {row, col} positions, [0] is head
 let opponentKingPos = null;
 
+// Online multiplayer variables
+let isHost = false;
+let myColor = null; // 'white' or 'black'
+let opponentConnected = false;
+let gameStateChannel = null;
+let syncInterval = null;
+
 // Menu Navigation
 document.querySelectorAll('.menu-btn').forEach(btn => {
     btn.addEventListener('click', function() {
@@ -65,6 +72,10 @@ document.getElementById('back-to-connection').addEventListener('click', () => {
 });
 
 document.getElementById('start-online-btn').addEventListener('click', () => {
+    if (!opponentConnected) {
+        alert('Waiting for opponent to join first!');
+        return;
+    }
     startGame();
 });
 
@@ -96,9 +107,33 @@ function showScreen(screenId) {
 function setupOnlineGame() {
     // Generate a unique game code
     gameCode = generateGameCode();
+    isHost = true;
+    myColor = 'white'; // Host is always white
+    
     const gameUrl = `${window.location.origin}${window.location.pathname}?game=${gameCode}&mode=${gameMode}`;
     document.getElementById('game-link').value = gameUrl;
+    
+    // Initialize host game state in localStorage (for demo - replace with real backend)
+    const gameState = {
+        mode: gameMode,
+        host: true,
+        players: 1,
+        joinerReady: false,
+        currentPlayer: 'white',
+        board: null,
+        snakePlayer: null,
+        snakeBody: null,
+        opponentKingPos: null,
+        lastUpdate: Date.now()
+    };
+    localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+    
+    console.log('Game created:', gameCode, 'Waiting for player 2...');
+    
     showScreen('online-menu');
+    
+    // Start checking for opponent
+    checkForOpponent();
 }
 
 function generateGameCode() {
@@ -118,6 +153,12 @@ function startGame() {
     } else {
         initSnakeGame();
     }
+    
+    // If online mode, start syncing
+    if (connectionType === 'online') {
+        startOnlineSync();
+        updateOnlineStatus();
+    }
 }
 
 function resetGameState() {
@@ -132,6 +173,27 @@ function resetGameState() {
     snakePlayer = null;
     snakeBody = [];
     opponentKingPos = null;
+    isHost = false;
+    myColor = null;
+    opponentConnected = false;
+    
+    // Clear sync interval
+    if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+    }
+    
+    // Clear opponent check interval
+    if (window.opponentCheckInterval) {
+        clearInterval(window.opponentCheckInterval);
+        window.opponentCheckInterval = null;
+    }
+    
+    // Remove online status display
+    const statusDiv = document.getElementById('online-status');
+    if (statusDiv) {
+        statusDiv.remove();
+    }
 }
 
 // Initialize classic chess game
@@ -149,6 +211,27 @@ function initClassicGame() {
     
     document.getElementById('snake-info').classList.add('hidden');
     renderBoard();
+    
+    // Update game state if online and host only
+    if (connectionType === 'online' && isHost) {
+        // Set initial state with no lastMoveBy so joiner will load it
+        const timestamp = Date.now();
+        const gameState = {
+            mode: gameMode,
+            host: isHost,
+            players: 2,
+            currentPlayer: currentPlayer,
+            board: JSON.stringify(board),
+            snakePlayer: snakePlayer,
+            snakeBody: JSON.stringify(snakeBody),
+            opponentKingPos: JSON.stringify(opponentKingPos),
+            lastUpdate: timestamp,
+            lastMoveBy: 'initial' // Special marker for initial state
+        };
+        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+        window.lastSync = timestamp;
+        console.log('Host initialized game state');
+    }
 }
 
 // Initialize snake chess game
@@ -205,6 +288,27 @@ function initSnakeGame() {
     updateKingLocation();
     
     renderBoard();
+    
+    // Update game state if online and host only
+    if (connectionType === 'online' && isHost) {
+        // Set initial state with no lastMoveBy so joiner will load it
+        const timestamp = Date.now();
+        const gameState = {
+            mode: gameMode,
+            host: isHost,
+            players: 2,
+            currentPlayer: currentPlayer,
+            board: JSON.stringify(board),
+            snakePlayer: snakePlayer,
+            snakeBody: JSON.stringify(snakeBody),
+            opponentKingPos: JSON.stringify(opponentKingPos),
+            lastUpdate: timestamp,
+            lastMoveBy: 'initial' // Special marker for initial state
+        };
+        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+        window.lastSync = timestamp;
+        console.log('Host initialized snake game state');
+    }
 }
 
 function updateKingLocation() {
@@ -267,15 +371,25 @@ function handleSquareClick(e) {
 
 // Handle classic chess click
 function handleClassicClick(row, col) {
+    // Check if player can make a move
+    if (!canMakeMove()) {
+        document.getElementById('message').textContent = "Wait for your turn!";
+        setTimeout(() => document.getElementById('message').textContent = "", 2000);
+        return;
+    }
+    
     const piece = board[row][col];
     
     // If a piece is already selected
     if (selectedSquare) {
         // Try to move the piece
         if (isValidMove(row, col)) {
+            console.log(`${myColor} moving piece from ${selectedSquare.row},${selectedSquare.col} to ${row},${col}`);
+            
+            // Switch player first, then save the move
+            switchPlayer();
             movePiece(selectedSquare.row, selectedSquare.col, row, col);
             clearSelection();
-            switchPlayer();
         } else {
             // Select a new piece if it belongs to current player
             clearSelection();
@@ -293,14 +407,18 @@ function handleClassicClick(row, col) {
 
 // Handle snake chess click
 function handleSnakeClick(row, col) {
+    // Check if player can make a move
+    if (!canMakeMove()) {
+        document.getElementById('message').textContent = "Wait for your turn!";
+        setTimeout(() => document.getElementById('message').textContent = "", 2000);
+        return;
+    }
+    
     if (currentPlayer === snakePlayer) {
         // Snake player's turn - move snake
         if (selectedSquare) {
             if (isValidMove(row, col)) {
-                moveSnake(row, col);
-                clearSelection();
-                
-                // Check if snake ate the king
+                // Check if snake ate the king first
                 if (checkSnakeWin()) {
                     document.getElementById('message').textContent = 
                         `${snakePlayer.toUpperCase()} WINS! Snake ate the king!`;
@@ -308,6 +426,8 @@ function handleSnakeClick(row, col) {
                 }
                 
                 switchPlayer();
+                moveSnake(row, col);
+                clearSelection();
             } else {
                 clearSelection();
                 const snakeIndex = snakeBody.findIndex(s => s.row === row && s.col === col);
@@ -328,17 +448,16 @@ function handleSnakeClick(row, col) {
         
         if (selectedSquare) {
             if (isValidMove(row, col)) {
-                movePiece(selectedSquare.row, selectedSquare.col, row, col);
-                
                 // Update king position if king moved
-                const movedPiece = board[row][col];
+                const movedPiece = board[selectedSquare.row][selectedSquare.col];
                 if (movedPiece === pieces.white.king || movedPiece === pieces.black.king) {
                     opponentKingPos = {row, col};
                     updateKingLocation();
                 }
                 
-                clearSelection();
                 switchPlayer();
+                movePiece(selectedSquare.row, selectedSquare.col, row, col);
+                clearSelection();
             } else {
                 clearSelection();
                 if (piece && isPieceOwnedByCurrentPlayer(piece)) {
@@ -386,9 +505,38 @@ function clearSelection() {
 
 // Move piece
 function movePiece(fromRow, fromCol, toRow, toCol) {
+    console.log(`Moving piece: board before:`, JSON.stringify(board));
     board[toRow][toCol] = board[fromRow][fromCol];
     board[fromRow][fromCol] = '';
+    console.log(`Moving piece: board after:`, JSON.stringify(board));
+    console.log(`After move, currentPlayer is now: ${currentPlayer}`);
+    
     renderBoard();
+    
+    // Check for check or checkmate
+    const opponentColor = currentPlayer; // After switchPlayer(), currentPlayer is the opponent
+    if (isCheckmate(opponentColor)) {
+        const winner = opponentColor === 'white' ? 'Black' : 'White';
+        document.getElementById('message').textContent = `CHECKMATE! ${winner} wins!`;
+        document.getElementById('message').style.color = '#e74c3c';
+        document.getElementById('message').style.fontSize = '1.5em';
+        
+        // Stop the game
+        if (syncInterval) {
+            clearInterval(syncInterval);
+            syncInterval = null;
+        }
+    } else if (isInCheck(opponentColor)) {
+        document.getElementById('message').textContent = `${opponentColor.toUpperCase()} is in CHECK!`;
+        document.getElementById('message').style.color = '#e67e22';
+    } else {
+        document.getElementById('message').textContent = '';
+    }
+    
+    // Update game state AFTER rendering if online
+    if (connectionType === 'online') {
+        updateGameState();
+    }
 }
 
 // Move snake
@@ -399,7 +547,14 @@ function moveSnake(toRow, toCol) {
     // Remove tail (last segment)
     snakeBody.pop();
     
+    console.log(`After snake move, currentPlayer is now: ${currentPlayer}`);
+    
     renderBoard();
+    
+    // Update game state if online
+    if (connectionType === 'online') {
+        updateGameState();
+    }
 }
 
 // Calculate valid snake moves
@@ -466,6 +621,197 @@ function isValidMove(row, col) {
     return validMoves.some(move => move.row === row && move.col === col);
 }
 
+// Find king position for a given color
+function findKing(color) {
+    const kingPiece = color === 'white' ? pieces.white.king : pieces.black.king;
+    for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+            if (board[row][col] === kingPiece) {
+                return { row, col };
+            }
+        }
+    }
+    return null;
+}
+
+// Check if a square is under attack by opponent
+function isSquareUnderAttack(row, col, byColor) {
+    const opponentPieces = byColor === 'white' ? Object.values(pieces.white) : Object.values(pieces.black);
+    
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const piece = board[r][c];
+            if (piece && opponentPieces.includes(piece)) {
+                // Get all possible moves for this piece
+                const possibleMoves = calculatePieceMoves(r, c, piece, byColor);
+                if (possibleMoves.some(move => move.row === row && move.col === col)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Calculate moves without check validation (to avoid infinite recursion)
+function calculatePieceMoves(row, col, piece, pieceColor) {
+    const moves = [];
+    const whitePieces = Object.values(pieces.white);
+    const isWhite = pieceColor === 'white';
+    
+    const canMoveTo = (r, c) => {
+        if (r < 0 || r > 7 || c < 0 || c > 7) return false;
+        const targetPiece = board[r][c];
+        if (!targetPiece) return true;
+        const targetIsWhite = whitePieces.includes(targetPiece);
+        return isWhite !== targetIsWhite;
+    };
+    
+    // Pawn moves
+    if (piece === pieces.white.pawn || piece === pieces.black.pawn) {
+        const direction = isWhite ? -1 : 1;
+        
+        if (row + direction >= 0 && row + direction <= 7 && !board[row + direction][col]) {
+            moves.push({ row: row + direction, col });
+            const startRow = isWhite ? 6 : 1;
+            if (row === startRow && !board[row + 2 * direction][col]) {
+                moves.push({ row: row + 2 * direction, col });
+            }
+        }
+        
+        [-1, 1].forEach(dc => {
+            const newCol = col + dc;
+            const newRow = row + direction;
+            if (newRow >= 0 && newRow <= 7 && newCol >= 0 && newCol <= 7) {
+                const targetPiece = board[newRow][newCol];
+                if (targetPiece && whitePieces.includes(targetPiece) !== isWhite) {
+                    moves.push({ row: newRow, col: newCol });
+                }
+            }
+        });
+    }
+    
+    // Rook moves
+    if (piece === pieces.white.rook || piece === pieces.black.rook) {
+        [[0, 1], [0, -1], [1, 0], [-1, 0]].forEach(([dr, dc]) => {
+            for (let i = 1; i < 8; i++) {
+                const newRow = row + dr * i;
+                const newCol = col + dc * i;
+                if (canMoveTo(newRow, newCol)) {
+                    moves.push({ row: newRow, col: newCol });
+                    if (board[newRow][newCol]) break;
+                } else break;
+            }
+        });
+    }
+    
+    // Bishop moves
+    if (piece === pieces.white.bishop || piece === pieces.black.bishop) {
+        [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => {
+            for (let i = 1; i < 8; i++) {
+                const newRow = row + dr * i;
+                const newCol = col + dc * i;
+                if (canMoveTo(newRow, newCol)) {
+                    moves.push({ row: newRow, col: newCol });
+                    if (board[newRow][newCol]) break;
+                } else break;
+            }
+        });
+    }
+    
+    // Queen moves
+    if (piece === pieces.white.queen || piece === pieces.black.queen) {
+        [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => {
+            for (let i = 1; i < 8; i++) {
+                const newRow = row + dr * i;
+                const newCol = col + dc * i;
+                if (canMoveTo(newRow, newCol)) {
+                    moves.push({ row: newRow, col: newCol });
+                    if (board[newRow][newCol]) break;
+                } else break;
+            }
+        });
+    }
+    
+    // Knight moves
+    if (piece === pieces.white.knight || piece === pieces.black.knight) {
+        [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]].forEach(([dr, dc]) => {
+            const newRow = row + dr;
+            const newCol = col + dc;
+            if (canMoveTo(newRow, newCol)) {
+                moves.push({ row: newRow, col: newCol });
+            }
+        });
+    }
+    
+    // King moves
+    if (piece === pieces.white.king || piece === pieces.black.king) {
+        [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => {
+            const newRow = row + dr;
+            const newCol = col + dc;
+            if (canMoveTo(newRow, newCol)) {
+                moves.push({ row: newRow, col: newCol });
+            }
+        });
+    }
+    
+    return moves;
+}
+
+// Check if current player's king is in check
+function isInCheck(color) {
+    const kingPos = findKing(color);
+    if (!kingPos) return false;
+    
+    const opponentColor = color === 'white' ? 'black' : 'white';
+    return isSquareUnderAttack(kingPos.row, kingPos.col, opponentColor);
+}
+
+// Simulate a move and check if it leaves king in check
+function wouldBeInCheck(fromRow, fromCol, toRow, toCol, color) {
+    // Save current state
+    const originalPiece = board[toRow][toCol];
+    const movingPiece = board[fromRow][fromCol];
+    
+    // Make the move temporarily
+    board[toRow][toCol] = movingPiece;
+    board[fromRow][fromCol] = '';
+    
+    // Check if king is in check
+    const inCheck = isInCheck(color);
+    
+    // Restore board
+    board[fromRow][fromCol] = movingPiece;
+    board[toRow][toCol] = originalPiece;
+    
+    return inCheck;
+}
+
+// Check if current player is in checkmate
+function isCheckmate(color) {
+    // Must be in check first
+    if (!isInCheck(color)) return false;
+    
+    const playerPieces = color === 'white' ? Object.values(pieces.white) : Object.values(pieces.black);
+    
+    // Check if any legal move can get out of check
+    for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+            const piece = board[row][col];
+            if (piece && playerPieces.includes(piece)) {
+                const moves = calculatePieceMoves(row, col, piece, color);
+                for (const move of moves) {
+                    if (!wouldBeInCheck(row, col, move.row, move.col, color)) {
+                        return false; // Found a legal move
+                    }
+                }
+            }
+        }
+    }
+    
+    return true; // No legal moves, it's checkmate
+}
+
 // Highlight valid moves
 function highlightValidMoves(moves) {
     moves.forEach(move => {
@@ -475,8 +821,25 @@ function highlightValidMoves(moves) {
     });
 }
 
-// Calculate valid moves for a piece
+// Calculate valid moves for a piece (with check validation)
 function calculateValidMoves(row, col, piece) {
+    const whitePieces = Object.values(pieces.white);
+    const isWhite = whitePieces.includes(piece);
+    const pieceColor = isWhite ? 'white' : 'black';
+    
+    // Get all possible moves
+    const possibleMoves = calculatePieceMoves(row, col, piece, pieceColor);
+    
+    // Filter out moves that would leave king in check
+    const legalMoves = possibleMoves.filter(move => {
+        return !wouldBeInCheck(row, col, move.row, move.col, pieceColor);
+    });
+    
+    return legalMoves;
+}
+
+// Old calculateValidMoves logic (keeping for reference, can be removed)
+function calculateValidMovesOld(row, col, piece) {
     const moves = [];
     const whitePieces = Object.values(pieces.white);
     const isWhite = whitePieces.includes(piece);
@@ -605,6 +968,197 @@ document.getElementById('reset-btn').addEventListener('click', () => {
     }
 });
 
+// Online multiplayer functions
+function checkForOpponent() {
+    if (!isHost || opponentConnected) return;
+    
+    const checkInterval = setInterval(() => {
+        const storedData = localStorage.getItem(`game_${gameCode}`);
+        if (storedData) {
+            const gameState = JSON.parse(storedData);
+            if (gameState && gameState.players >= 2) {
+                opponentConnected = true;
+                clearInterval(checkInterval);
+                const waitText = document.querySelector('.wait-text');
+                if (waitText) {
+                    waitText.textContent = 'Opponent connected! Click Start Game to begin.';
+                    waitText.style.color = '#27ae60';
+                    waitText.style.animation = 'none';
+                }
+                // Enable start button
+                const startBtn = document.getElementById('start-online-btn');
+                if (startBtn) {
+                    startBtn.style.background = 'linear-gradient(135deg, #27ae60 0%, #229954 100%)';
+                    startBtn.disabled = false;
+                }
+            }
+        }
+    }, 300);
+    
+    // Store interval so we can clear it later
+    window.opponentCheckInterval = checkInterval;
+}
+
+function joinOnlineGame(code, mode) {
+    gameCode = code;
+    gameMode = mode;
+    connectionType = 'online';
+    isHost = false;
+    myColor = 'black'; // Joiner is always black
+    
+    // Update game state to show 2 players
+    const storedData = localStorage.getItem(`game_${gameCode}`);
+    if (storedData) {
+        const gameState = JSON.parse(storedData);
+        gameState.players = 2;
+        gameState.joinerReady = true;
+        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+        opponentConnected = true;
+        
+        console.log('Joined game:', gameCode, 'Players:', gameState.players);
+        
+        // Wait for host to initialize the board
+        const waitForBoard = setInterval(() => {
+            const state = JSON.parse(localStorage.getItem(`game_${gameCode}`));
+            if (state && state.board) {
+                clearInterval(waitForBoard);
+                // Start game once board is ready
+                startGame();
+            }
+        }, 100);
+        
+        // Timeout after 10 seconds
+        setTimeout(() => {
+            clearInterval(waitForBoard);
+            if (!board || board.length === 0) {
+                alert('Timeout waiting for game to start. Host needs to click "Start Game".');
+            }
+        }, 10000);
+        
+    } else {
+        console.error('Game not found:', gameCode);
+        alert('Game not found! The host may not have created it yet.');
+        return;
+    }
+}
+
+function startOnlineSync() {
+    // Only read game state, don't continuously write
+    syncInterval = setInterval(() => {
+        readOpponentMove();
+    }, 200);
+}
+
+function readOpponentMove() {
+    const storedData = localStorage.getItem(`game_${gameCode}`);
+    if (!storedData) return;
+    
+    const gameState = JSON.parse(storedData);
+    
+    // Skip if board hasn't been initialized yet
+    if (!gameState.board) return;
+    
+    // Only update local state if remote state is newer than our last sync
+    if (gameState.lastUpdate <= (window.lastSync || 0)) {
+        // Already synced this state
+        return;
+    }
+    
+    // Skip if this was our own move
+    if (gameState.lastMoveBy === myColor) {
+        console.log(`${myColor} skipping sync - this is our own move (${gameState.lastUpdate})`);
+        window.lastSync = gameState.lastUpdate;
+        return;
+    }
+    
+    // This is an opponent's move, sync it
+    console.log(`${myColor} reading opponent's (${gameState.lastMoveBy}) move from storage`);
+    window.lastSync = gameState.lastUpdate;
+    
+    currentPlayer = gameState.currentPlayer;
+    
+    try {
+        const newBoard = JSON.parse(gameState.board);
+        const newSnakeBody = JSON.parse(gameState.snakeBody);
+        const newOpponentKingPos = JSON.parse(gameState.opponentKingPos);
+        
+        console.log(`${myColor} applying opponent's board. Current turn is now: ${currentPlayer}`);
+        
+        board = newBoard;
+        snakeBody = newSnakeBody;
+        opponentKingPos = newOpponentKingPos;
+        snakePlayer = gameState.snakePlayer;
+        
+        renderBoard();
+        updateTurnIndicator(); // Update the turn display
+        
+        // Sync message (check/checkmate status)
+        if (gameState.message) {
+            document.getElementById('message').textContent = gameState.message;
+            if (gameState.message.includes('CHECKMATE')) {
+                document.getElementById('message').style.color = '#e74c3c';
+                document.getElementById('message').style.fontSize = '1.5em';
+            } else if (gameState.message.includes('CHECK')) {
+                document.getElementById('message').style.color = '#e67e22';
+            }
+        }
+        
+        if (gameMode === 'snake') {
+            updateKingLocation();
+        }
+    } catch (e) {
+        console.error('Error parsing game state:', e);
+        return;
+    }
+}
+
+function updateGameState() {
+    const timestamp = Date.now();
+    
+    const gameState = {
+        mode: gameMode,
+        host: isHost,
+        players: 2,
+        currentPlayer: currentPlayer,
+        board: JSON.stringify(board),
+        snakePlayer: snakePlayer,
+        snakeBody: JSON.stringify(snakeBody),
+        opponentKingPos: JSON.stringify(opponentKingPos),
+        lastUpdate: timestamp,
+        lastMoveBy: myColor,
+        message: document.getElementById('message').textContent
+    };
+    
+    localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+    
+    // Update our own sync timestamp to match
+    window.lastSync = timestamp;
+    
+    console.log(`${myColor} updated game state at ${timestamp}`);
+}
+
+function updateOnlineStatus() {
+    const statusDiv = document.createElement('div');
+    statusDiv.id = 'online-status';
+    statusDiv.style.cssText = 'position: fixed; top: 10px; right: 10px; background: white; padding: 10px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); z-index: 1000;';
+    statusDiv.innerHTML = `
+        <div style="font-size: 0.9em; color: #333;">
+            <strong>Online Mode</strong><br>
+            You are: <span style="color: ${myColor === 'white' ? '#667eea' : '#333'}; font-weight: bold;">${myColor.toUpperCase()}</span><br>
+            <span id="connection-status">Connected ✓</span>
+        </div>
+    `;
+    document.body.appendChild(statusDiv);
+}
+
+function canMakeMove() {
+    // In online mode, only allow moves when it's your turn
+    if (connectionType === 'online') {
+        return currentPlayer === myColor;
+    }
+    return true;
+}
+
 // Check URL for game code on load
 window.addEventListener('DOMContentLoaded', () => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -613,9 +1167,6 @@ window.addEventListener('DOMContentLoaded', () => {
     
     if (gameParam && modeParam) {
         // Joining an online game
-        gameCode = gameParam;
-        gameMode = modeParam;
-        connectionType = 'online';
-        startGame();
+        joinOnlineGame(gameParam, modeParam);
     }
 });
