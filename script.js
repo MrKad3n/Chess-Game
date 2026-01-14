@@ -39,6 +39,23 @@ let myColor = null; // 'white' or 'black'
 let opponentConnected = false;
 let gameStateChannel = null;
 let syncInterval = null;
+const GAME_API = '/.netlify/functions/game';
+
+async function saveRemoteState(code, state) {
+    const res = await fetch(GAME_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, state })
+    });
+    if (!res.ok) throw new Error('Failed to save game state');
+    return res.json();
+}
+
+async function loadRemoteState(code) {
+    const res = await fetch(`${GAME_API}?code=${code}`);
+    if (!res.ok) return null;
+    return res.json();
+}
 
 // Menu Navigation
 document.querySelectorAll('.menu-btn').forEach(btn => {
@@ -58,9 +75,9 @@ document.getElementById('local-btn').addEventListener('click', () => {
     startGame();
 });
 
-document.getElementById('online-btn').addEventListener('click', () => {
+document.getElementById('online-btn').addEventListener('click', async () => {
     connectionType = 'online';
-    setupOnlineGame();
+    await setupOnlineGame();
 });
 
 document.getElementById('back-to-main').addEventListener('click', () => {
@@ -104,7 +121,7 @@ function showScreen(screenId) {
     }
 }
 
-function setupOnlineGame() {
+async function setupOnlineGame() {
     // Generate a unique game code
     gameCode = generateGameCode();
     isHost = true;
@@ -113,7 +130,7 @@ function setupOnlineGame() {
     const gameUrl = `${window.location.origin}${window.location.pathname}?game=${gameCode}&mode=${gameMode}`;
     document.getElementById('game-link').value = gameUrl;
     
-    // Initialize host game state in localStorage (for demo - replace with real backend)
+    // Initialize host game state in remote DB
     const gameState = {
         mode: gameMode,
         host: true,
@@ -124,9 +141,10 @@ function setupOnlineGame() {
         snakePlayer: null,
         snakeBody: null,
         opponentKingPos: null,
-        lastUpdate: Date.now()
+        lastUpdate: Date.now(),
+        lastMoveBy: 'initial'
     };
-    localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+    await saveRemoteState(gameCode, gameState);
     
     console.log('Game created:', gameCode, 'Waiting for player 2...');
     
@@ -214,21 +232,21 @@ function initClassicGame() {
     
     // Update game state if online and host only
     if (connectionType === 'online' && isHost) {
-        // Set initial state with no lastMoveBy so joiner will load it
         const timestamp = Date.now();
         const gameState = {
             mode: gameMode,
             host: isHost,
             players: 2,
             currentPlayer: currentPlayer,
-            board: JSON.stringify(board),
-            snakePlayer: snakePlayer,
-            snakeBody: JSON.stringify(snakeBody),
-            opponentKingPos: JSON.stringify(opponentKingPos),
+            board,
+            snakePlayer,
+            snakeBody,
+            opponentKingPos,
             lastUpdate: timestamp,
-            lastMoveBy: 'initial' // Special marker for initial state
+            lastMoveBy: 'initial',
+            message: ''
         };
-        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+        saveRemoteState(gameCode, gameState).catch(console.error);
         window.lastSync = timestamp;
         console.log('Host initialized game state');
     }
@@ -291,21 +309,21 @@ function initSnakeGame() {
     
     // Update game state if online and host only
     if (connectionType === 'online' && isHost) {
-        // Set initial state with no lastMoveBy so joiner will load it
         const timestamp = Date.now();
         const gameState = {
             mode: gameMode,
             host: isHost,
             players: 2,
             currentPlayer: currentPlayer,
-            board: JSON.stringify(board),
-            snakePlayer: snakePlayer,
-            snakeBody: JSON.stringify(snakeBody),
-            opponentKingPos: JSON.stringify(opponentKingPos),
+            board,
+            snakePlayer,
+            snakeBody,
+            opponentKingPos,
             lastUpdate: timestamp,
-            lastMoveBy: 'initial' // Special marker for initial state
+            lastMoveBy: 'initial',
+            message: ''
         };
-        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
+        saveRemoteState(gameCode, gameState).catch(console.error);
         window.lastSync = timestamp;
         console.log('Host initialized snake game state');
     }
@@ -972,95 +990,79 @@ document.getElementById('reset-btn').addEventListener('click', () => {
 function checkForOpponent() {
     if (!isHost || opponentConnected) return;
     
-    const checkInterval = setInterval(() => {
-        const storedData = localStorage.getItem(`game_${gameCode}`);
-        if (storedData) {
-            const gameState = JSON.parse(storedData);
-            if (gameState && gameState.players >= 2) {
-                opponentConnected = true;
-                clearInterval(checkInterval);
-                const waitText = document.querySelector('.wait-text');
-                if (waitText) {
-                    waitText.textContent = 'Opponent connected! Click Start Game to begin.';
-                    waitText.style.color = '#27ae60';
-                    waitText.style.animation = 'none';
-                }
-                // Enable start button
-                const startBtn = document.getElementById('start-online-btn');
-                if (startBtn) {
-                    startBtn.style.background = 'linear-gradient(135deg, #27ae60 0%, #229954 100%)';
-                    startBtn.disabled = false;
-                }
+    const checkInterval = setInterval(async () => {
+        const gameState = await loadRemoteState(gameCode);
+        if (gameState && gameState.state && gameState.state.players >= 2) {
+            opponentConnected = true;
+            clearInterval(checkInterval);
+            const waitText = document.querySelector('.wait-text');
+            if (waitText) {
+                waitText.textContent = 'Opponent connected! Click Start Game to begin.';
+                waitText.style.color = '#27ae60';
+                waitText.style.animation = 'none';
+            }
+            const startBtn = document.getElementById('start-online-btn');
+            if (startBtn) {
+                startBtn.style.background = 'linear-gradient(135deg, #27ae60 0%, #229954 100%)';
+                startBtn.disabled = false;
             }
         }
-    }, 300);
-    
-    // Store interval so we can clear it later
+    }, 500);
     window.opponentCheckInterval = checkInterval;
 }
 
-function joinOnlineGame(code, mode) {
+async function joinOnlineGame(code, mode) {
     gameCode = code;
     gameMode = mode;
     connectionType = 'online';
     isHost = false;
     myColor = 'black'; // Joiner is always black
     
-    // Update game state to show 2 players
-    const storedData = localStorage.getItem(`game_${gameCode}`);
-    if (storedData) {
-        const gameState = JSON.parse(storedData);
-        gameState.players = 2;
-        gameState.joinerReady = true;
-        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
-        opponentConnected = true;
-        
-        console.log('Joined game:', gameCode, 'Players:', gameState.players);
-        
-        // Wait for host to initialize the board
-        const waitForBoard = setInterval(() => {
-            const state = JSON.parse(localStorage.getItem(`game_${gameCode}`));
-            if (state && state.board) {
-                clearInterval(waitForBoard);
-                // Start game once board is ready
-                startGame();
-            }
-        }, 100);
-        
-        // Timeout after 10 seconds
-        setTimeout(() => {
-            clearInterval(waitForBoard);
-            if (!board || board.length === 0) {
-                alert('Timeout waiting for game to start. Host needs to click "Start Game".');
-            }
-        }, 10000);
-        
-    } else {
-        console.error('Game not found:', gameCode);
+    const serverState = await loadRemoteState(gameCode);
+    if (!serverState || !serverState.state) {
         alert('Game not found! The host may not have created it yet.');
         return;
     }
+    const gameState = serverState.state;
+    gameState.players = 2;
+    gameState.joinerReady = true;
+    await saveRemoteState(gameCode, gameState);
+    opponentConnected = true;
+    
+    console.log('Joined game:', gameCode, 'Players:', gameState.players);
+    
+    const waitForBoard = setInterval(async () => {
+        const state = await loadRemoteState(gameCode);
+        if (state && state.state && state.state.board) {
+            clearInterval(waitForBoard);
+            startGame();
+        }
+    }, 300);
+    
+    setTimeout(() => {
+        clearInterval(waitForBoard);
+        if (!board || board.length === 0) {
+            alert('Timeout waiting for game to start. Host needs to click "Start Game".');
+        }
+    }, 10000);
 }
 
 function startOnlineSync() {
     // Only read game state, don't continuously write
-    syncInterval = setInterval(() => {
-        readOpponentMove();
-    }, 200);
+    syncInterval = setInterval(async () => {
+        await readOpponentMove();
+    }, 400);
 }
 
-function readOpponentMove() {
-    const storedData = localStorage.getItem(`game_${gameCode}`);
-    if (!storedData) return;
+async function readOpponentMove() {
+    const serverState = await loadRemoteState(gameCode);
+    const gameState = serverState?.state;
+    if (!gameState) return;
     
-    const gameState = JSON.parse(storedData);
-    
-    // Skip if board hasn't been initialized yet
     if (!gameState.board) return;
     
     // Only update local state if remote state is newer than our last sync
     if (gameState.lastUpdate <= (window.lastSync || 0)) {
-        // Already synced this state
         return;
     }
     
@@ -1071,28 +1073,19 @@ function readOpponentMove() {
         return;
     }
     
-    // This is an opponent's move, sync it
-    console.log(`${myColor} reading opponent's (${gameState.lastMoveBy}) move from storage`);
+    console.log(`${myColor} reading opponent's (${gameState.lastMoveBy}) move from remote`);
     window.lastSync = gameState.lastUpdate;
-    
     currentPlayer = gameState.currentPlayer;
     
     try {
-        const newBoard = JSON.parse(gameState.board);
-        const newSnakeBody = JSON.parse(gameState.snakeBody);
-        const newOpponentKingPos = JSON.parse(gameState.opponentKingPos);
-        
-        console.log(`${myColor} applying opponent's board. Current turn is now: ${currentPlayer}`);
-        
-        board = newBoard;
-        snakeBody = newSnakeBody;
-        opponentKingPos = newOpponentKingPos;
+        board = gameState.board;
+        snakeBody = gameState.snakeBody;
+        opponentKingPos = gameState.opponentKingPos;
         snakePlayer = gameState.snakePlayer;
         
         renderBoard();
-        updateTurnIndicator(); // Update the turn display
+        updateTurnIndicator();
         
-        // Sync message (check/checkmate status)
         if (gameState.message) {
             document.getElementById('message').textContent = gameState.message;
             if (gameState.message.includes('CHECKMATE')) {
@@ -1107,8 +1100,7 @@ function readOpponentMove() {
             updateKingLocation();
         }
     } catch (e) {
-        console.error('Error parsing game state:', e);
-        return;
+        console.error('Error syncing game state:', e);
     }
 }
 
@@ -1120,20 +1112,16 @@ function updateGameState() {
         host: isHost,
         players: 2,
         currentPlayer: currentPlayer,
-        board: JSON.stringify(board),
-        snakePlayer: snakePlayer,
-        snakeBody: JSON.stringify(snakeBody),
-        opponentKingPos: JSON.stringify(opponentKingPos),
+        board,
+        snakePlayer,
+        snakeBody,
+        opponentKingPos,
         lastUpdate: timestamp,
         lastMoveBy: myColor,
         message: document.getElementById('message').textContent
     };
-    
-    localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameState));
-    
-    // Update our own sync timestamp to match
+    saveRemoteState(gameCode, gameState).catch(console.error);
     window.lastSync = timestamp;
-    
     console.log(`${myColor} updated game state at ${timestamp}`);
 }
 
@@ -1160,13 +1148,13 @@ function canMakeMove() {
 }
 
 // Check URL for game code on load
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const gameParam = urlParams.get('game');
     const modeParam = urlParams.get('mode');
     
     if (gameParam && modeParam) {
         // Joining an online game
-        joinOnlineGame(gameParam, modeParam);
+        await joinOnlineGame(gameParam, modeParam);
     }
 });

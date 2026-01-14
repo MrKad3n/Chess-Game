@@ -1,0 +1,11 @@
+{
+  "name": "chess-game",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "echo 'static site'"
+  },
+  "dependencies": {
+    "@netlify/neon": "^0.6.0"
+  }
+}
