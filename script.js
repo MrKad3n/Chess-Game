@@ -270,11 +270,11 @@ function initSnakeGame() {
             ['', '', '', '', '♔', '', '', '']
         ];
         
-        // Initialize snake for white (10 segments)
+        // Initialize snake for white (10 segments) - starting from center area
         snakeBody = [
-            {row: 7, col: 0}, {row: 7, col: 1}, {row: 7, col: 2}, {row: 7, col: 3},
-            {row: 6, col: 3}, {row: 6, col: 2}, {row: 6, col: 1}, {row: 6, col: 0},
-            {row: 5, col: 0}, {row: 5, col: 1}
+            {row: 7, col: 3}, {row: 7, col: 2}, {row: 7, col: 1}, {row: 7, col: 0},
+            {row: 6, col: 0}, {row: 6, col: 1}, {row: 6, col: 2}, {row: 6, col: 3},
+            {row: 6, col: 4}, {row: 6, col: 5}
         ];
         opponentKingPos = {row: 0, col: 4};
     } else {
@@ -290,11 +290,11 @@ function initSnakeGame() {
             ['♖', '♘', '♗', '♕', '♔', '♗', '♘', '♖']
         ];
         
-        // Initialize snake for black (10 segments)
+        // Initialize snake for black (10 segments) - starting from center area
         snakeBody = [
-            {row: 0, col: 0}, {row: 0, col: 1}, {row: 0, col: 2}, {row: 0, col: 3},
-            {row: 1, col: 3}, {row: 1, col: 2}, {row: 1, col: 1}, {row: 1, col: 0},
-            {row: 2, col: 0}, {row: 2, col: 1}
+            {row: 0, col: 3}, {row: 0, col: 2}, {row: 0, col: 1}, {row: 0, col: 0},
+            {row: 1, col: 0}, {row: 1, col: 1}, {row: 1, col: 2}, {row: 1, col: 3},
+            {row: 1, col: 4}, {row: 1, col: 5}
         ];
         opponentKingPos = {row: 7, col: 4};
     }
