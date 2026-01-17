@@ -33,6 +33,9 @@ let snakePlayer = null; // 'white' or 'black'
 let snakeBody = []; // Array of {row, col} positions, [0] is head
 let opponentKingPos = null;
 
+// Pawn promotion variables
+let pendingPromotion = null; // {row, col, color} when pawn needs promotion
+
 // Online multiplayer variables
 let isHost = false;
 let myColor = null; // 'white' or 'black'
@@ -270,11 +273,11 @@ function initSnakeGame() {
             ['', '', '', '', '♔', '', '', '']
         ];
         
-        // Initialize snake for white (10 segments) - starting from center area
+        // Initialize snake for white (10 segments) - starting in front of king
         snakeBody = [
-            {row: 7, col: 3}, {row: 7, col: 2}, {row: 7, col: 1}, {row: 7, col: 0},
-            {row: 6, col: 0}, {row: 6, col: 1}, {row: 6, col: 2}, {row: 6, col: 3},
-            {row: 6, col: 4}, {row: 6, col: 5}
+            {row: 6, col: 4}, {row: 6, col: 3}, {row: 6, col: 2}, {row: 6, col: 1},
+            {row: 5, col: 1}, {row: 5, col: 2}, {row: 5, col: 3}, {row: 5, col: 4},
+            {row: 5, col: 5}, {row: 5, col: 6}
         ];
         opponentKingPos = {row: 0, col: 4};
     } else {
@@ -290,11 +293,11 @@ function initSnakeGame() {
             ['♖', '♘', '♗', '♕', '♔', '♗', '♘', '♖']
         ];
         
-        // Initialize snake for black (10 segments) - starting from center area
+        // Initialize snake for black (10 segments) - starting in front of king
         snakeBody = [
-            {row: 0, col: 3}, {row: 0, col: 2}, {row: 0, col: 1}, {row: 0, col: 0},
-            {row: 1, col: 0}, {row: 1, col: 1}, {row: 1, col: 2}, {row: 1, col: 3},
-            {row: 1, col: 4}, {row: 1, col: 5}
+            {row: 1, col: 4}, {row: 1, col: 3}, {row: 1, col: 2}, {row: 1, col: 1},
+            {row: 2, col: 1}, {row: 2, col: 2}, {row: 2, col: 3}, {row: 2, col: 4},
+            {row: 2, col: 5}, {row: 2, col: 6}
         ];
         opponentKingPos = {row: 7, col: 4};
     }
@@ -433,7 +436,10 @@ function handleSnakeClick(row, col) {
     }
     
     if (currentPlayer === snakePlayer) {
-        // Snake player's turn - move snake
+        // Snake player's turn - move snake or their king/pieces
+        const piece = board[row][col];
+        const isKing = piece === (snakePlayer === 'white' ? pieces.white.king : pieces.black.king);
+        
         if (selectedSquare) {
             if (isValidMove(row, col)) {
                 // Check if snake ate the king first
@@ -443,20 +449,43 @@ function handleSnakeClick(row, col) {
                     return;
                 }
                 
+                // Check if snake is eating an opponent piece
+                const targetPiece = board[row][col];
+                if (targetPiece) {
+                    // Piece is eaten, remove it from the board
+                    board[row][col] = '';
+                }
+                
+                // Check if king moved
+                const movedPiece = board[selectedSquare.row][selectedSquare.col];
+                if (movedPiece === pieces.white.king || movedPiece === pieces.black.king) {
+                    opponentKingPos = {row, col};
+                    updateKingLocation();
+                }
+                
                 switchPlayer();
-                moveSnake(row, col);
+                
+                // Move snake or regular piece
+                const snakeIndex = snakeBody.findIndex(s => s.row === selectedSquare.row && s.col === selectedSquare.col);
+                if (snakeIndex === 0) {
+                    moveSnake(row, col);
+                } else {
+                    movePiece(selectedSquare.row, selectedSquare.col, row, col);
+                }
+                
                 clearSelection();
             } else {
                 clearSelection();
                 const snakeIndex = snakeBody.findIndex(s => s.row === row && s.col === col);
-                if (snakeIndex === 0) {
+                // Allow selection of snake head or own king/pieces
+                if (snakeIndex === 0 || isKing || (piece && isPieceOwnedByCurrentPlayer(piece))) {
                     selectSquare(row, col);
                 }
             }
         } else {
-            // Select snake head
+            // Select snake head, king, or any own piece
             const snakeIndex = snakeBody.findIndex(s => s.row === row && s.col === col);
-            if (snakeIndex === 0) {
+            if (snakeIndex === 0 || isKing || (piece && isPieceOwnedByCurrentPlayer(piece))) {
                 selectSquare(row, col);
             }
         }
@@ -529,7 +558,23 @@ function movePiece(fromRow, fromCol, toRow, toCol) {
     console.log(`Moving piece: board after:`, JSON.stringify(board));
     console.log(`After move, currentPlayer is now: ${currentPlayer}`);
     
+    // Check for pawn promotion
+    const movedPiece = board[toRow][toCol];
+    const isWhitePawn = movedPiece === pieces.white.pawn && toRow === 0;
+    const isBlackPawn = movedPiece === pieces.black.pawn && toRow === 7;
+    
+    if (isWhitePawn || isBlackPawn) {
+        const color = isWhitePawn ? 'white' : 'black';
+        pendingPromotion = {row: toRow, col: toCol, color};
+        showPromotionMenu(toRow, toCol, color);
+    }
+    
     renderBoard();
+    
+    // Only check for check/checkmate if not in promotion (to avoid skipping promotion)
+    if (pendingPromotion) {
+        return; // Don't update game state yet, wait for promotion selection
+    }
     
     // Check for check or checkmate
     const opponentColor = currentPlayer; // After switchPlayer(), currentPlayer is the opponent
@@ -579,12 +624,16 @@ function moveSnake(toRow, toCol) {
 function calculateSnakeMoves() {
     const head = snakeBody[0];
     const moves = [];
+    const whitePieces = Object.values(pieces.white);
+    const snakePlayerColor = snakePlayer;
+    const snakeIsWhite = snakePlayerColor === 'white';
     
-    // Snake can move one square in any direction (including diagonals)
+    // Snake can move one square up, down, left, or right
     const directions = [
-        [-1, -1], [-1, 0], [-1, 1],
-        [0, -1],           [0, 1],
-        [1, -1],  [1, 0],  [1, 1]
+        [-1, 0],  // up
+        [1, 0],   // down
+        [0, -1],  // left
+        [0, 1]    // right
     ];
     
     directions.forEach(([dr, dc]) => {
@@ -598,7 +647,20 @@ function calculateSnakeMoves() {
         const isSnakeBody = snakeBody.slice(0, -1).some(s => s.row === newRow && s.col === newCol);
         if (isSnakeBody) return;
         
-        moves.push({row: newRow, col: newCol});
+        // Check if square has a piece
+        const piece = board[newRow][newCol];
+        if (piece) {
+            const isWhitePiece = whitePieces.includes(piece);
+            
+            // Snake can only eat opponent pieces, not its own
+            if (isWhitePiece === snakeIsWhite) return; // Same color, can't move there
+            
+            // Opponent piece - can capture (including the king)
+            moves.push({row: newRow, col: newCol});
+        } else {
+            // Empty square
+            moves.push({row: newRow, col: newCol});
+        }
     });
     
     return moves;
@@ -677,8 +739,14 @@ function calculatePieceMoves(row, col, piece, pieceColor) {
     const whitePieces = Object.values(pieces.white);
     const isWhite = pieceColor === 'white';
     
+    const isSnakeSegment = (r, c) => {
+        return gameMode === 'snake' && snakeBody.some(s => s.row === r && s.col === c);
+    };
+    
     const canMoveTo = (r, c) => {
         if (r < 0 || r > 7 || c < 0 || c > 7) return false;
+        // Can't move through or capture snake segments
+        if (isSnakeSegment(r, c)) return false;
         const targetPiece = board[r][c];
         if (!targetPiece) return true;
         const targetIsWhite = whitePieces.includes(targetPiece);
@@ -767,8 +835,19 @@ function calculatePieceMoves(row, col, piece, pieceColor) {
         [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => {
             const newRow = row + dr;
             const newCol = col + dc;
-            if (canMoveTo(newRow, newCol)) {
+            // Check bounds
+            if (newRow < 0 || newRow > 7 || newCol < 0 || newCol > 7) return;
+            
+            const targetPiece = board[newRow][newCol];
+            // Can move to empty square
+            if (!targetPiece) {
                 moves.push({ row: newRow, col: newCol });
+            } else {
+                // Can capture opponent pieces (including snake segments which aren't in board)
+                const targetIsWhite = whitePieces.includes(targetPiece);
+                if (isWhite !== targetIsWhite) {
+                    moves.push({ row: newRow, col: newCol });
+                }
             }
         });
     }
@@ -971,6 +1050,105 @@ function calculateValidMovesOld(row, col, piece) {
     }
     
     return moves;
+}
+
+// Pawn promotion functions
+function showPromotionMenu(row, col, color) {
+    const existingMenu = document.getElementById('promotion-menu');
+    if (existingMenu) existingMenu.remove();
+    
+    const menu = document.createElement('div');
+    menu.id = 'promotion-menu';
+    menu.style.cssText = `
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: white;
+        border: 3px solid #333;
+        border-radius: 10px;
+        padding: 30px;
+        z-index: 2000;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+    `;
+    
+    const title = document.createElement('div');
+    title.textContent = 'Promote Pawn';
+    title.style.cssText = 'font-size: 1.5em; font-weight: bold; margin-bottom: 20px; text-align: center;';
+    menu.appendChild(title);
+    
+    const buttonContainer = document.createElement('div');
+    buttonContainer.style.cssText = 'display: flex; gap: 10px; justify-content: center;';
+    
+    const promotionPieces = [
+        {name: 'Queen', symbol: color === 'white' ? pieces.white.queen : pieces.black.queen},
+        {name: 'Rook', symbol: color === 'white' ? pieces.white.rook : pieces.black.rook},
+        {name: 'Bishop', symbol: color === 'white' ? pieces.white.bishop : pieces.black.bishop},
+        {name: 'Knight', symbol: color === 'white' ? pieces.white.knight : pieces.black.knight}
+    ];
+    
+    promotionPieces.forEach(piece => {
+        const button = document.createElement('button');
+        button.style.cssText = `
+            padding: 15px 20px;
+            font-size: 2em;
+            border: 2px solid #333;
+            background: #f0d9b5;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.2s;
+        `;
+        button.innerHTML = piece.symbol;
+        button.onmouseover = () => {
+            button.style.background = '#baca44';
+            button.style.transform = 'scale(1.1)';
+        };
+        button.onmouseout = () => {
+            button.style.background = '#f0d9b5';
+            button.style.transform = 'scale(1)';
+        };
+        button.onclick = () => promotePawn(row, col, piece.symbol);
+        buttonContainer.appendChild(button);
+    });
+    
+    menu.appendChild(buttonContainer);
+    document.body.appendChild(menu);
+}
+
+function promotePawn(row, col, newPiece) {
+    board[row][col] = newPiece;
+    pendingPromotion = null;
+    
+    renderBoard();
+    
+    // Remove promotion menu
+    const menu = document.getElementById('promotion-menu');
+    if (menu) menu.remove();
+    
+    // Now check for check or checkmate with the promoted piece
+    const opponentColor = currentPlayer;
+    if (isCheckmate(opponentColor)) {
+        const winner = opponentColor === 'white' ? 'Black' : 'White';
+        document.getElementById('message').textContent = `CHECKMATE! ${winner} wins!`;
+        document.getElementById('message').style.color = '#e74c3c';
+        document.getElementById('message').style.fontSize = '1.5em';
+        
+        // Stop the game
+        if (syncInterval) {
+            clearInterval(syncInterval);
+            syncInterval = null;
+        }
+    } else if (isInCheck(opponentColor)) {
+        document.getElementById('message').textContent = `${opponentColor.toUpperCase()} is in CHECK!`;
+        document.getElementById('message').style.color = '#e67e22';
+    } else {
+        document.getElementById('message').textContent = '';
+    }
+    
+    // Update game state if online
+    if (connectionType === 'online') {
+        updateGameState();
+    }
 }
 
 // Reset game
