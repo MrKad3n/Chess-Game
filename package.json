@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "echo 'static site'"
+    "build": "echo 'static site'",
+    "test": "node --test"
   },
   "dependencies": {
     "@netlify/neon": "^0.6.0"

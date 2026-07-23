@@ -3,46 +3,205 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chess Game</title>
+    <meta name="theme-color" content="#09070f">
+    <meta name="description" content="Arcane chess variants with cinematic domain expansions.">
+    <title>Chuchustu Chess — Arcane Board</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="effects.css">
 </head>
 <body>
+    <canvas id="fx-canvas" aria-hidden="true"></canvas>
+    <div id="world-vignette" aria-hidden="true"></div>
+    <div id="screen-flash" aria-hidden="true"></div>
+    <div id="cinematic-layer" class="cinematic-layer hidden" aria-hidden="true">
+        <div class="cinematic-backdrop"></div>
+        <div class="cinematic-environment"></div>
+        <div class="cinematic-runes"></div>
+        <div class="cinematic-cracks"></div>
+        <div class="cinematic-distortion"></div>
+        <div class="cinematic-letterbox top"></div>
+        <div class="cinematic-letterbox bottom"></div>
+        <div class="cinematic-title">
+            <span class="cinematic-kicker">Domain Expansion</span>
+            <strong class="cinematic-name"></strong>
+        </div>
+        <div id="clash-overlay" class="clash-overlay hidden" aria-hidden="true">
+            <svg class="clash-lightning" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+                <path id="clash-lightning-path"></path>
+            </svg>
+            <div class="clash-sphere white"></div>
+            <div class="clash-sphere black"></div>
+            <div class="clash-panel glass-panel">
+                <span class="eyebrow">Domain Clash</span>
+                <h2>Material Resonance</h2>
+                <div class="clash-scores">
+                    <div><span>White</span><strong data-score="white">39</strong></div>
+                    <span class="clash-versus">VS</span>
+                    <div><span>Black</span><strong data-score="black">39</strong></div>
+                </div>
+                <div class="clash-balance"><span class="clash-balance-fill"></span></div>
+                <div class="clash-winner" aria-live="assertive"></div>
+            </div>
+        </div>
+        <button id="cinematic-skip" class="cinematic-skip" type="button">Click or press Space to skip</button>
+    </div>
+    <div class="ambient-orb orb-one" aria-hidden="true"></div>
+    <div class="ambient-orb orb-two" aria-hidden="true"></div>
+
     <!-- Main Menu -->
     <div id="main-menu" class="menu-screen">
         <div class="menu-container">
-            <h1>Chess Game</h1>
-            <p class="subtitle">Choose Your Game Mode</p>
-            <div class="menu-buttons">
-                <button class="menu-btn" data-mode="classic">Classic Chess</button>
-                <button class="menu-btn" data-mode="snake">Snake Chess</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Connection Type Menu -->
-    <div id="connection-menu" class="menu-screen hidden">
-        <div class="menu-container">
-            <h2 id="mode-title">Classic Chess</h2>
-            <p class="subtitle">Choose Connection Type</p>
+            <span class="eyebrow">The Arcane Board</span>
+            <h1>Chuchustu Chess</h1>
+            <p class="subtitle">Choose how you want to play.</p>
             <div class="menu-buttons">
                 <button class="menu-btn" id="local-btn">Local Play</button>
                 <button class="menu-btn" id="online-btn">Online Play</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Match Configuration -->
+    <div id="connection-menu" class="menu-screen hidden">
+        <div class="menu-container match-setup">
+            <span class="eyebrow">Choose Your Rules</span>
+            <h2 id="mode-title">Local Play</h2>
+            <p class="subtitle">Choose a board format and optional rules.</p>
+            <fieldset class="format-picker">
+                <legend>Board Format</legend>
+                <label><input type="radio" name="match-format" value="standard" checked> Standard <small>2 players</small></label>
+                <label><input type="radio" name="match-format" value="ffa"> Free for All <small>2–4 players</small></label>
+                <label><input type="radio" name="match-format" value="teams"> Teams <small>1–4 per team</small></label>
+            </fieldset>
+            <div class="format-counts">
+                <label id="ffa-count-wrap" class="hidden">Players
+                    <select id="ffa-player-count"><option>2</option><option>3</option><option selected>4</option></select>
+                </label>
+                <label id="team-a-count-wrap" class="hidden">Team A
+                    <select id="team-a-count"><option selected>1</option><option>2</option><option>3</option><option>4</option></select>
+                </label>
+                <label id="team-b-count-wrap" class="hidden">Team B
+                    <select id="team-b-count"><option selected>1</option><option>2</option><option>3</option><option>4</option></select>
+                </label>
+            </div>
+            <div class="modifier-picker">
+                <label><input type="checkbox" id="enable-domains"> Enable Domain Expansions</label>
+                <label><input type="checkbox" id="enable-snakes"> Allow Snake Armies</label>
+                <label><input type="checkbox" id="enable-special-pieces"> Enable Special Pieces</label>
+            </div>
+            <label id="point-limit-wrap" class="point-limit-wrap hidden">Army Point Limit
+                <input type="number" id="army-point-limit" min="39" max="50" value="39">
+                <small>Each player builds an army totaling this many points or less (king is free).</small>
+            </label>
+            <button class="menu-btn" id="configure-players-btn">Configure Players</button>
             <button class="back-btn" id="back-to-main">← Back</button>
+        </div>
+    </div>
+
+    <div id="loadout-menu" class="menu-screen hidden">
+        <div class="menu-container loadout-setup">
+            <span class="eyebrow">Prepare the Armies</span>
+            <h2>Player Loadouts</h2>
+            <p class="subtitle">Choose each player's army and domain.</p>
+            <div id="loadout-list" class="loadout-list"></div>
+            <button class="menu-btn" id="confirm-loadouts-btn">Create Match</button>
+            <button class="back-btn" id="back-to-match-setup">← Back</button>
+        </div>
+    </div>
+
+    <div id="army-builder-menu" class="menu-screen hidden">
+        <div class="menu-container army-builder-setup">
+            <span class="eyebrow">Draft Your Forces</span>
+            <h2 id="army-builder-title">Army Builder</h2>
+            <p class="subtitle" id="army-builder-budget">0 / 39 points</p>
+            <div class="army-builder-palette" id="army-piece-palette"></div>
+            <div class="army-builder-board" id="army-builder-board"></div>
+            <p class="army-builder-hint">Your army must always include exactly one king. Click a square, then choose a piece. Empty squares are free.</p>
+            <button class="menu-btn" id="confirm-army-btn">Save Army</button>
+            <button class="back-btn" id="back-from-army-builder">← Back</button>
+        </div>
+    </div>
+
+    <!-- Domain Selection Menu -->
+    <div id="domain-menu" class="menu-screen hidden">
+        <div class="menu-container domain-setup">
+            <span class="eyebrow">Bind Your Technique</span>
+            <h2>Choose Domain Expansions</h2>
+            <p class="subtitle" id="domain-setup-instructions">Each player chooses one once-per-game domain.</p>
+            <div class="domain-pickers">
+                <fieldset id="white-domain-picker">
+                    <legend>White's Domain</legend>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="endless-battlefield" checked>
+                        <span><strong>Endless Battlefield</strong><small>Expands the board by two squares on every side.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="endless-boundary">
+                        <span><strong>Endless Boundary</strong><small>Captures must be adjacent and otherwise legal.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="gotham-sanctuary">
+                        <span><strong>Gotham Sanctuary</strong><small>No captures or checks while the sanctuary holds.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="royal-decree">
+                        <span><strong>Royal Decree</strong><small>Both kings command queen and knight movement.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="singularity-gambit">
+                        <span><strong>Singularity Gambit</strong><small>The center consumes lingerers and pulls nearby pieces.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="white-domain" value="refracted-rank-infinite-files">
+                        <span><strong>Refracted Rank: Infinite Files</strong><small>Files wrap through interactive mirrored boards.</small></span>
+                    </label>
+                </fieldset>
+                <fieldset id="black-domain-picker">
+                    <legend>Black's Domain</legend>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="endless-battlefield" checked>
+                        <span><strong>Endless Battlefield</strong><small>Expands the board by two squares on every side.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="endless-boundary">
+                        <span><strong>Endless Boundary</strong><small>Captures must be adjacent and otherwise legal.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="gotham-sanctuary">
+                        <span><strong>Gotham Sanctuary</strong><small>No captures or checks while the sanctuary holds.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="royal-decree">
+                        <span><strong>Royal Decree</strong><small>Both kings command queen and knight movement.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="singularity-gambit">
+                        <span><strong>Singularity Gambit</strong><small>The center consumes lingerers and pulls nearby pieces.</small></span>
+                    </label>
+                    <label class="domain-option">
+                        <input type="radio" name="black-domain" value="refracted-rank-infinite-files">
+                        <span><strong>Refracted Rank: Infinite Files</strong><small>Files wrap through interactive mirrored boards.</small></span>
+                    </label>
+                </fieldset>
+            </div>
+            <button class="menu-btn" id="confirm-domains-btn">Confirm Domains</button>
+            <button class="back-btn" id="back-from-domains">← Back</button>
         </div>
     </div>
 
     <!-- Online Setup Menu -->
     <div id="online-menu" class="menu-screen hidden">
         <div class="menu-container">
+            <span class="eyebrow">Summoning Chamber</span>
             <h2>Online Play Setup</h2>
             <div class="online-info">
-                <p>Share this link with your opponent:</p>
+                <p>Share this link with the other players:</p>
                 <div class="code-box">
                     <input type="text" id="game-link" readonly>
                     <button id="copy-link-btn">Copy</button>
                 </div>
                 <p class="wait-text">Waiting for opponent to join...</p>
+                <div id="online-roster" class="online-roster"></div>
             </div>
             <button class="menu-btn" id="start-online-btn">Start Game</button>
             <button class="back-btn" id="back-to-connection">← Back</button>
@@ -51,8 +210,11 @@
 
     <!-- Game Screen -->
     <div id="game-screen" class="hidden">
-        <div class="container">
-            <h1 id="game-mode-title">Chess Game</h1>
+        <div id="game-camera" class="container game-shell">
+            <header class="game-heading">
+                <span class="eyebrow">Arcane Match</span>
+                <h1 id="game-mode-title">Chess Game</h1>
+            </header>
             <div class="game-info">
                 <div class="turn-indicator">
                     <span id="current-turn">White's Turn</span>
@@ -62,8 +224,41 @@
                     <button id="menu-btn">Main Menu</button>
                 </div>
             </div>
-            <div id="chessboard"></div>
-            <div id="message"></div>
+            <div id="player-roster" class="player-roster" aria-live="polite"></div>
+            <div id="domain-countdown" class="domain-countdown hidden" aria-live="polite">
+                <span class="countdown-domain">Domain</span>
+                <span class="countdown-label">Turns remaining</span>
+                <strong class="countdown-value">5</strong>
+            </div>
+            <div id="board-stage" class="board-stage">
+                <div class="rune-frame" aria-hidden="true">
+                    <span>ᚨ</span><span>ᛞ</span><span>ᛟ</span><span>ᛉ</span>
+                    <span>ᚱ</span><span>ᚲ</span><span>ᛏ</span><span>ᛇ</span>
+                </div>
+                <div id="board-viewport" class="board-viewport">
+                    <div id="mirror-board-left" class="chessboard-grid mirror-board hidden" data-pane="left" role="grid" aria-label="Left refracted board"></div>
+                    <div id="chessboard" class="chessboard-grid" data-pane="center" role="grid" aria-label="Chess board"></div>
+                    <div id="mirror-board-right" class="chessboard-grid mirror-board hidden" data-pane="right" role="grid" aria-label="Right refracted board"></div>
+                </div>
+            </div>
+            <div id="message" role="status" aria-live="polite"></div>
+            <div id="domain-info" class="domain-info hidden">
+                <div id="multiplayer-domain-cards" class="multiplayer-domain-cards hidden"></div>
+                <div class="domain-player-card" id="white-domain-card">
+                    <strong>White</strong>
+                    <span class="domain-name"></span>
+                    <span class="domain-use-status"></span>
+                </div>
+                <div class="domain-control">
+                    <button id="activate-domain-btn">Activate Domain</button>
+                    <span id="active-domain-status">No active domain</span>
+                </div>
+                <div class="domain-player-card" id="black-domain-card">
+                    <strong>Black</strong>
+                    <span class="domain-name"></span>
+                    <span class="domain-use-status"></span>
+                </div>
+            </div>
             <div id="snake-info" class="snake-info hidden">
                 <p>Snake Mode: <span id="snake-player"></span></p>
                 <p>King Location: <span id="king-location"></span></p>
@@ -71,6 +266,18 @@
         </div>
     </div>
 
-    <script src="script.js"></script>
+    <div id="visual-announcer" class="sr-only" aria-live="assertive"></div>
+    <dialog id="arcane-dialog" class="arcane-dialog glass-panel">
+        <span class="eyebrow">Arcane Notice</span>
+        <h2 class="dialog-title">Confirm</h2>
+        <p class="dialog-message"></p>
+        <div class="dialog-actions">
+            <button class="back-btn dialog-cancel">Cancel</button>
+            <button class="menu-btn dialog-confirm">Continue</button>
+        </div>
+    </dialog>
+
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+    <script type="module" src="script.js"></script>
 </body>
 </html>
