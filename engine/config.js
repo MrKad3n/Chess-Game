@@ -112,10 +112,25 @@ export function createMatchConfig(options = {}) {
         }
     });
 
+    const domainDuration = Number(options.domainDuration);
+    const techniques = Boolean(options.techniques ?? options.techniquesEnabled);
+    const techniquesUnlocked = Array.isArray(options.techniquesUnlocked)
+        ? options.techniquesUnlocked.map(String)
+        : [];
     return {
         version: 1,
         format,
-        options: { snake, domains, specialPieces, pointLimit },
+        options: {
+            snake,
+            domains,
+            specialPieces,
+            pointLimit,
+            techniques,
+            techniquesUnlocked,
+            ...(Number.isFinite(domainDuration) && domainDuration > 0
+                ? { domainDuration: Math.round(domainDuration) }
+                : {})
+        },
         players,
         teams
     };

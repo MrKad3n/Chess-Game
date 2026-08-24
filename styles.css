@@ -779,6 +779,38 @@ h2 {
     box-shadow: inset 0 0 18px rgba(215, 181, 255, .2);
 }
 
+.square.formation-ready {
+    box-shadow: inset 0 0 0 2px rgba(240, 192, 86, .85);
+}
+
+.square.technique-hit {
+    animation: technique-hit-flash .85s ease-out;
+    box-shadow: inset 0 0 0 3px rgba(240, 192, 86, .95), inset 0 0 28px rgba(255, 220, 120, .45);
+    z-index: 4;
+}
+
+@keyframes technique-hit-flash {
+    0% { filter: brightness(1.8); }
+    100% { filter: brightness(1); }
+}
+
+.board-stage.technique-charging {
+    filter: saturate(1.15) brightness(1.05);
+}
+
+.board-stage.technique-impact {
+    animation: technique-board-kick .55s ease-out;
+}
+
+@keyframes technique-board-kick {
+    0% { transform: scale(1.04); filter: brightness(1.35) saturate(1.3); }
+    100% { transform: scale(1); filter: none; }
+}
+
+body.technique-cast #chessboard .piece {
+    transition: filter .2s ease, transform .2s ease;
+}
+
 .square.selected {
     z-index: 5;
     box-shadow: inset 0 0 0 2px var(--gold-300), inset 0 0 24px rgba(232, 199, 112, .38);
@@ -947,9 +979,103 @@ h2 {
 .domain-name,
 .domain-use-status,
 #active-domain-status,
+#technique-status,
 .snake-info {
     color: var(--muted);
     font-size: .82rem;
+}
+
+.technique-info {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: rgba(255,255,255,.035);
+}
+
+.technique-info.hidden { display: none; }
+
+.technique-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+#activate-technique-btn {
+    padding: 10px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(240, 192, 86, .45);
+    background: linear-gradient(160deg, rgba(80, 52, 20, .9), rgba(28, 18, 10, .95));
+    color: #f0e0b0;
+    font: inherit;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+
+#activate-technique-btn:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.technique-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.technique-chip {
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(240, 192, 86, .28);
+    background: rgba(20, 12, 8, .65);
+    color: #f4e6c2;
+    font-size: .78rem;
+    letter-spacing: .04em;
+    cursor: pointer;
+}
+
+.technique-chip:hover {
+    border-color: rgba(240, 192, 86, .7);
+    background: rgba(60, 36, 16, .85);
+}
+
+.technique-choice {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 4, 3, .72);
+    backdrop-filter: blur(4px);
+}
+
+.technique-choice.hidden { display: none; }
+
+.technique-choice-panel {
+    width: min(420px, 92vw);
+    padding: 22px 24px;
+}
+
+.technique-choice-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 14px 0 16px;
+}
+
+.technique-choice-options button {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(224, 210, 176, .22);
+    background: rgba(18, 12, 8, .8);
+    color: #f4e6c2;
+    font: inherit;
+    cursor: pointer;
 }
 
 .domain-name {

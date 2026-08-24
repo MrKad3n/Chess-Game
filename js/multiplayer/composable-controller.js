@@ -14,15 +14,19 @@ import {
     pieceValue,
     validateArmyPlacements,
     activateDomain,
+    activateTechnique,
     applyMove,
     applySnakeMove,
     canActivateDomain,
+    canActivateTechnique,
     finishTurn,
     getLegalMoves,
     getSingularityCenters,
     getSnakeMoves,
     isPlayable,
-    promoteWithResult
+    listReadyTechniques,
+    promoteWithResult,
+    TECHNIQUE_DEFS
 } from '../../engine/index.js';
 import { domainLabel } from '../vfx/domain-registry.js';
 import {
@@ -31,6 +35,7 @@ import {
     playDomainTurn,
     updateDomainPresentation
 } from '../vfx/domain-effects.js';
+import { playTechniqueActivation } from '../vfx/technique-effects.js';
 import { animationSystem } from '../vfx/animation-system.js';
 import { particles } from '../vfx/particle-engine.js';
 import { emitSound, SOUND_CUES } from '../audio/sound-hooks.js';
@@ -113,6 +118,15 @@ export function createComposableController({ showScreen, getConnectionType }) {
         armyDrafts: {},
         armyBuilderSeatId: null,
         armyBuilderSelectedType: 'pawn',
+        onMatchEnd: null,
+        matchEndSent: false,
+        autoPromote: null,
+        restrictToPlayerId: null,
+        scriptedTurn: false,
+        // Story mode blocks play until the book-opening stage finishes.
+        presentationBlocked: false,
+        onPresentationSync: null,
+        onPresentationMove: null,
 
         init() {
             document.querySelectorAll('input[name="match-format"]').forEach(input =>
@@ -125,6 +139,12 @@ export function createComposableController({ showScreen, getConnectionType }) {
                 showScreen('connection-menu');
             });
             id('activate-domain-btn').addEventListener('click', () => this.castDomain());
+            id('activate-technique-btn')?.addEventListener('click', () => this.openTechniqueMenu());
+            id('technique-choice-cancel')?.addEventListener('click', () => this.hideTechniqueChoice());
+            id('technique-list')?.addEventListener('click', event => {
+                const chip = event.target.closest('[data-technique]');
+                if (chip) this.castTechnique(chip.dataset.technique);
+            });
             id('loadout-list').addEventListener('click', event => {
                 const seatId = event.target.closest('[data-claim-seat]')?.dataset.claimSeat;
                 if (seatId) this.claimSeat(seatId);
@@ -700,15 +720,17 @@ export function createComposableController({ showScreen, getConnectionType }) {
             return true;
         },
 
-        startMatch(state, onlinePlayerId) {
+        startMatch(state, onlinePlayerId, options = {}) {
             clearInterval(this.poll);
             this.active = true;
+            this.matchEndSent = false;
             this.state = clone(state);
             this.localPlayerId = onlinePlayerId;
             this.selected = null;
             this.moves = [];
             particles.maxParticles = state.topology.width * state.topology.height > 200 ? 280 : 520;
-            showScreen('game-screen');
+            // Story duels stay on the overworld; keep the rules board off-screen.
+            if (!options.stayOnScreen) showScreen('game-screen');
             id('game-mode-title').textContent = {
                 [FORMATS.STANDARD]: 'Standard Chess',
                 [FORMATS.FFA]: 'Free for All',
@@ -718,6 +740,7 @@ export function createComposableController({ showScreen, getConnectionType }) {
             id('white-domain-card').classList.toggle('hidden', state.config.options.domains);
             id('black-domain-card').classList.toggle('hidden', state.config.options.domains);
             id('multiplayer-domain-cards').classList.toggle('hidden', !state.config.options.domains);
+            id('technique-info')?.classList.toggle('hidden', !state.config.options.techniques);
             id('snake-info').classList.add('hidden');
             this.render();
             if (onlinePlayerId) this.startGamePolling();
@@ -725,9 +748,14 @@ export function createComposableController({ showScreen, getConnectionType }) {
 
         canAct() {
             if (!this.active || this.state.gameOver) return false;
+            if (this.presentationBlocked) return false;
             if (animationSystem.locked
                 || document.body.classList.contains('cinematic-running')
                 || this.state.pendingPromotions.length) return false;
+            // Story duels pin the human to one seat; the scripted opponent
+            // announces its own turns instead of clicking.
+            if (this.restrictToPlayerId && !this.scriptedTurn
+                && this.state.currentPlayerId !== this.restrictToPlayerId) return false;
             if (!this.localPlayerId) return true;
             const seat = this.lobby?.seats.find(item => item.playerId === this.localPlayerId);
             return seat?.id === this.state.currentPlayerId;
@@ -782,14 +810,30 @@ export function createComposableController({ showScreen, getConnectionType }) {
         async finishAction(event) {
             let persisted = true;
             this.render();
+            this.onPresentationSync?.(this);
+            if (event?.type === 'move' || event?.type === 'snake') {
+                this.onPresentationMove?.(event);
+            }
             this.animateEvent(event, event.sourceRect);
             if (event.type === 'move' || event.type === 'snake') {
                 emitSound(event.result?.captured ? SOUND_CUES.CAPTURE : SOUND_CUES.MOVE, {
                     actorId: event.result?.actorId,
                     type: event.type
                 });
+                if (event.result?.check) {
+                    emitSound(SOUND_CUES.CHECK, {
+                        actorId: event.result?.actorId,
+                        currentPlayerId: this.state?.currentPlayerId
+                    });
+                }
             } else if (event.type === 'promotion') {
                 emitSound(SOUND_CUES.PROMOTE, { promotion: event.promotion });
+                if (event.result?.check) {
+                    emitSound(SOUND_CUES.CHECK, {
+                        actorId: event.result?.actorId,
+                        currentPlayerId: this.state?.currentPlayerId
+                    });
+                }
             }
             if (event.result?.turnResult && this.state.activeDomain) {
                 playDomainTurn(this.state.activeDomain);
@@ -833,7 +877,16 @@ export function createComposableController({ showScreen, getConnectionType }) {
                 }
             }
             this.showPromotionIfNeeded();
+            this.emitMatchEnd();
             return persisted;
+        },
+
+        /** Notifies an external driver (story mode) once, when the match resolves. */
+        emitMatchEnd() {
+            if (!this.state?.gameOver || this.matchEndSent) return;
+            this.matchEndSent = true;
+            const listener = this.onMatchEnd;
+            if (typeof listener === 'function') listener(this.state.gameOver);
         },
 
         animateEvent(event, sourceRect) {
@@ -870,21 +923,55 @@ export function createComposableController({ showScreen, getConnectionType }) {
                 const seat = this.lobby?.seats.find(item => item.playerId === this.localPlayerId);
                 if (seat?.id !== pending.playerId) return;
             }
+            // Scripted opponents (story mode) resolve their own promotions.
+            const automatic = this.autoPromote?.(pending);
+            if (automatic) {
+                const beforeLayout = snapshotBoardLayout();
+                const result = promoteWithResult(this.state, pending.row, pending.col, automatic);
+                if (result.ok) {
+                    this.finishAction({ type: 'promotion', promotion: automatic, result, beforeLayout });
+                    return;
+                }
+            }
+            // Match the classic promotion dialog: glass panel + animated fade-in.
+            // Without the opacity animation the menu stays invisible (CSS starts at 0)
+            // and pendingPromotions blocks every subsequent turn, including the AI.
             const menu = document.createElement('div');
             menu.id = 'composable-promotion';
-            menu.className = 'promotion-menu';
-            menu.innerHTML = `<p>Choose promotion</p>${['queen', 'rook', 'bishop', 'knight']
-                .map(type => `<button data-type="${type}">${GLYPHS[type]}</button>`).join('')}`;
-            menu.addEventListener('click', event => {
-                const type = event.target.closest('button')?.dataset.type;
+            menu.className = 'promotion-menu glass-panel';
+            menu.setAttribute('role', 'dialog');
+            menu.setAttribute('aria-modal', 'true');
+            menu.setAttribute('aria-label', 'Promote pawn');
+            menu.innerHTML = `
+                <div class="promotion-title">Promote Pawn</div>
+                <div class="promotion-options">
+                    ${['queen', 'rook', 'bishop', 'knight'].map(type => `
+                        <button class="promotion-option" type="button" data-type="${type}"
+                            aria-label="Promote to ${type}">${GLYPHS[type]}</button>
+                    `).join('')}
+                </div>`;
+            const applyPromotion = type => {
                 if (!type) return;
+                // Always allow this click — a pending promotion freezes canAct()
+                // for both players, so VFX lock must not block resolving it.
                 const beforeLayout = snapshotBoardLayout();
                 const result = promoteWithResult(this.state, pending.row, pending.col, type);
                 if (!result.ok) return;
                 menu.remove();
                 this.finishAction({ type: 'promotion', promotion: type, result, beforeLayout });
+            };
+            menu.addEventListener('click', event => {
+                applyPromotion(event.target.closest('button')?.dataset.type);
             });
             document.body.appendChild(menu);
+            animationSystem.animate(menu, {
+                opacity: 1,
+                scale: 1,
+                y: 0,
+                duration: 0.32,
+                ease: 'back.out(1.4)'
+            });
+            menu.querySelector('button')?.focus();
         },
 
         castDomain() {
@@ -893,7 +980,7 @@ export function createComposableController({ showScreen, getConnectionType }) {
             const beforeLayout = snapshotBoardLayout();
             const result = activateDomain(this.state, actorId);
             if (!result.ok) return;
-            // Casting consumes the player's turn; domainCast prevents its five-turn timer decrement.
+            // Casting consumes the player's turn; domainCast prevents the timer decrement on cast.
             finishTurn(this.state, actorId, { domainCast: true });
             const visualEvent = {
                 type: result.clash ? 'domain-clash' : 'domain',
@@ -922,6 +1009,186 @@ export function createComposableController({ showScreen, getConnectionType }) {
             });
         },
 
+        openTechniqueMenu() {
+            const ready = listReadyTechniques(this.state, this.state.currentPlayerId);
+            if (!this.canAct() || !ready.length) return;
+            if (ready.length === 1) {
+                this.castTechnique(ready[0].id);
+                return;
+            }
+            this.showTechniqueChoice({
+                title: 'Choose a Formation',
+                blurb: 'Your king anchors the pattern. Firing a technique ends your turn.',
+                options: ready.map(def => ({
+                    label: def.name,
+                    detail: def.blurb,
+                    value: def.id
+                }))
+            }).then(id => {
+                if (id) this.castTechnique(id);
+            });
+        },
+
+        hideTechniqueChoice() {
+            id('technique-choice')?.classList.add('hidden');
+            this._techniqueChoiceResolve?.(null);
+            this._techniqueChoiceResolve = null;
+        },
+
+        showTechniqueChoice({ title, blurb, options }) {
+            const root = id('technique-choice');
+            const list = id('technique-choice-options');
+            if (!root || !list) return Promise.resolve(null);
+            id('technique-choice-title').textContent = title;
+            id('technique-choice-blurb').textContent = blurb || '';
+            list.innerHTML = '';
+            return new Promise(resolve => {
+                this._techniqueChoiceResolve = resolve;
+                options.forEach(option => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.innerHTML = `<strong>${option.label}</strong><br><small>${option.detail || ''}</small>`;
+                    button.addEventListener('click', () => {
+                        root.classList.add('hidden');
+                        this._techniqueChoiceResolve = null;
+                        resolve(option.value);
+                    });
+                    list.appendChild(button);
+                });
+                root.classList.remove('hidden');
+            });
+        },
+
+        async gatherTechniqueChoices(techniqueId) {
+            const def = TECHNIQUE_DEFS[techniqueId];
+            if (!def?.needs?.length) return {};
+            const choices = {};
+            const playerId = this.state.currentPlayerId;
+
+            if (def.needs.includes('targets')) {
+                const enemies = [];
+                for (let row = 0; row < this.state.topology.height; row += 1) {
+                    for (let col = 0; col < this.state.topology.width; col += 1) {
+                        const piece = this.state.board[row][col];
+                        if (!piece || piece.ownerId === playerId || piece.type === 'king') continue;
+                        enemies.push({
+                            label: `${SPECIAL_PIECE_LABELS[piece.type] || piece.type} @ ${row},${col}`,
+                            value: { row, col }
+                        });
+                    }
+                }
+                const picked = [];
+                for (let i = 0; i < Math.min(3, enemies.length); i += 1) {
+                    const remaining = enemies.filter(entry =>
+                        !picked.some(item => item.row === entry.value.row && item.col === entry.value.col));
+                    if (!remaining.length) break;
+                    const value = await this.showTechniqueChoice({
+                        title: `Judgment Bell — bind ${i + 1} of 3`,
+                        blurb: 'Choose an enemy piece to bind.',
+                        options: [
+                            ...remaining.map(entry => ({ label: entry.label, detail: '', value: entry.value })),
+                            { label: 'Done selecting', detail: 'Use fewer than three', value: null }
+                        ]
+                    });
+                    if (!value) break;
+                    picked.push(value);
+                }
+                choices.targets = picked;
+            }
+
+            if (def.needs.includes('ally')) {
+                const allies = [];
+                for (let row = 0; row < this.state.topology.height; row += 1) {
+                    for (let col = 0; col < this.state.topology.width; col += 1) {
+                        const piece = this.state.board[row][col];
+                        if (!piece || piece.ownerId !== playerId || piece.type === 'king') continue;
+                        allies.push({
+                            label: `${SPECIAL_PIECE_LABELS[piece.type] || piece.type} @ ${row},${col}`,
+                            value: { row, col }
+                        });
+                    }
+                }
+                if (allies.length) {
+                    choices.ally = await this.showTechniqueChoice({
+                        title: 'Imperial Command',
+                        blurb: 'Choose a friendly piece to move twice.',
+                        options: allies.map(entry => ({ label: entry.label, detail: '', value: entry.value }))
+                    });
+                }
+            }
+
+            if (def.needs.includes('line')) {
+                const axis = await this.showTechniqueChoice({
+                    title: "King's Last Horizon",
+                    blurb: 'Annihilate every non-king on a line.',
+                    options: [
+                        { label: 'Current rank (row)', detail: 'Horizontal beam', value: 'row' },
+                        { label: 'Current file (column)', detail: 'Vertical beam', value: 'file' }
+                    ]
+                });
+                if (axis) {
+                    let king = null;
+                    for (let row = 0; row < this.state.topology.height; row += 1) {
+                        for (let col = 0; col < this.state.topology.width; col += 1) {
+                            const piece = this.state.board[row][col];
+                            if (piece?.ownerId === playerId && piece.type === 'king') {
+                                king = { row, col };
+                            }
+                        }
+                    }
+                    choices.line = {
+                        axis,
+                        index: axis === 'row' ? king.row : king.col
+                    };
+                }
+            }
+
+            return choices;
+        },
+
+        async castTechnique(techniqueId) {
+            if (!this.canAct() || !canActivateTechnique(this.state, this.state.currentPlayerId, techniqueId)) {
+                return;
+            }
+            const actorId = this.state.currentPlayerId;
+            const choices = await this.gatherTechniqueChoices(techniqueId);
+            if (!canActivateTechnique(this.state, actorId, techniqueId)) return;
+
+            this.presentationBlocked = true;
+            let resolved = null;
+            try {
+                resolved = await playTechniqueActivation({
+                    techniqueId,
+                    actorId,
+                    apply: () => {
+                        if (!canActivateTechnique(this.state, actorId, techniqueId)) {
+                            return { ok: false };
+                        }
+                        const result = activateTechnique(this.state, actorId, techniqueId, choices || {});
+                        if (!result.ok) return result;
+                        finishTurn(this.state, actorId, { skipStatusTicks: true });
+                        // Sync the board before impact particles read square positions.
+                        this.render();
+                        return result;
+                    },
+                    afterApply: async result => {
+                        if (!result?.ok) return;
+                        const visualEvent = {
+                            type: 'technique',
+                            actorId,
+                            techniqueId,
+                            result
+                        };
+                        await this.finishAction(visualEvent);
+                    }
+                });
+            } finally {
+                this.presentationBlocked = false;
+                this.render();
+            }
+            return resolved;
+        },
+
         render() {
             const boardElement = id('chessboard');
             const left = id('mirror-board-left');
@@ -941,6 +1208,25 @@ export function createComposableController({ showScreen, getConnectionType }) {
                 `min(58px, max(26px, calc((100vw - 54px) / ${Math.max(topology.width, 8)})))`
             );
             boardElement.classList.toggle('wide-board', topology.width > 12);
+
+            // Selecting your king outlines every cell in a ready formation.
+            const formationCells = new Set();
+            const selectedPiece = this.selected
+                ? this.state.board[this.selected.row]?.[this.selected.col]
+                : null;
+            if (selectedPiece?.type === 'king'
+                && selectedPiece.ownerId === this.state.currentPlayerId
+                && this.state.config.options.techniques) {
+                listReadyTechniques(this.state, this.state.currentPlayerId).forEach(def => {
+                    def.formation.forEach(slot => {
+                        formationCells.add(
+                            `${this.selected.row + slot.dr},${this.selected.col + slot.dc}`
+                        );
+                    });
+                    formationCells.add(`${this.selected.row},${this.selected.col}`);
+                });
+            }
+
             for (let row = 0; row < topology.height; row++) {
                 for (let col = 0; col < topology.width; col++) {
                     const square = document.createElement('div');
@@ -978,6 +1264,7 @@ export function createComposableController({ showScreen, getConnectionType }) {
                         square.setAttribute('aria-label', `${playerName(this.state.players.find(player => player.id === piece.ownerId))} ${piece.type}`);
                     }
                     if (this.selected?.row === row && this.selected.col === col) square.classList.add('selected');
+                    if (formationCells.has(`${row},${col}`)) square.classList.add('formation-ready');
                     const legal = this.moves.find(move => move.row === row && move.col === col);
                     if (legal) {
                         if (legal.swap) square.classList.add('valid-swap');
@@ -1003,6 +1290,7 @@ export function createComposableController({ showScreen, getConnectionType }) {
                     turnsRemaining: this.state.activeDomain.turnsRemaining
                 }
                 : null);
+            this.onPresentationSync?.(this);
         },
 
         renderRoster() {
@@ -1032,6 +1320,29 @@ export function createComposableController({ showScreen, getConnectionType }) {
             id('active-domain-status').textContent = this.state.activeDomain
                 ? `${domainLabel(this.state.activeDomain.type)} — ${this.state.activeDomain.turnsRemaining} caster turns`
                 : 'No domain is active.';
+
+            const techRoot = id('technique-info');
+            const techBtn = id('activate-technique-btn');
+            const techList = id('technique-list');
+            const techStatus = id('technique-status');
+            const techniquesOn = Boolean(this.state.config.options.techniques);
+            techRoot?.classList.toggle('hidden', !techniquesOn);
+            if (techniquesOn) {
+                const ready = this.canAct()
+                    ? listReadyTechniques(this.state, this.state.currentPlayerId)
+                    : [];
+                if (techBtn) techBtn.disabled = !ready.length;
+                if (techStatus) {
+                    techStatus.textContent = ready.length
+                        ? `${ready.length} formation${ready.length === 1 ? '' : 's'} ready`
+                        : 'No formation ready';
+                }
+                if (techList) {
+                    techList.innerHTML = ready.map(def =>
+                        `<button class="technique-chip" type="button" data-technique="${def.id}">${def.name}</button>`
+                    ).join('');
+                }
+            }
         },
 
         startGamePolling() {
@@ -1108,6 +1419,14 @@ export function createComposableController({ showScreen, getConnectionType }) {
             this.poll = null;
             this.pollInFlight = false;
             this.active = false;
+            this.matchEndSent = false;
+            this.onMatchEnd = null;
+            this.autoPromote = null;
+            this.restrictToPlayerId = null;
+            this.scriptedTurn = false;
+            this.presentationBlocked = false;
+            this.onPresentationSync = null;
+            this.onPresentationMove = null;
             this.state = null;
             this.lobby = null;
             this.gameCode = null;

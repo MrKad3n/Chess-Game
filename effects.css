@@ -29,9 +29,14 @@
 .visual-lock #board-viewport,
 .visual-lock .mirror-board,
 .visual-lock #activate-domain-btn,
-.visual-lock .promotion-menu,
-.visual-lock button {
+.visual-lock button:not(.promotion-option) {
     pointer-events: none;
+}
+
+/* Promotion must stay clickable — a pending promotion freezes the whole match. */
+.visual-lock .promotion-menu,
+.visual-lock .promotion-menu .promotion-option {
+    pointer-events: auto;
 }
 
 .cinematic-dark #world-vignette {

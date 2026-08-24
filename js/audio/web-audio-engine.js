@@ -113,7 +113,10 @@ class WebAudioEngine {
                 this.tone({ frequency: 160, endFrequency: 48, duration: .28, type: 'sawtooth', gain: .13 });
                 break;
             case SOUND_CUES.CHECK:
-                [330, 440, 554].forEach((frequency, index) => this.tone({ frequency, duration: .32, delay: index * .035, gain: .07 }));
+                this.noise({ duration: .22, gain: .14, cutoff: 900 });
+                this.tone({ frequency: 220, endFrequency: 140, duration: .38, type: 'sawtooth', gain: .12 });
+                [330, 440, 554, 740].forEach((frequency, index) =>
+                    this.tone({ frequency, duration: .42, delay: index * .04, type: 'triangle', gain: .1 }));
                 break;
             case SOUND_CUES.PROMOTE:
                 [330, 440, 660, 880].forEach((frequency, index) => this.tone({ frequency, duration: .42, delay: index * .08, gain: .09 }));
@@ -163,6 +166,28 @@ class WebAudioEngine {
             case SOUND_CUES.CLASH_WIN:
             case SOUND_CUES.GAME_OVER:
                 [220, 330, 440, 660].forEach((frequency, index) => this.tone({ frequency, duration: .72, delay: index * .11, gain: .1, cinematic: cue === SOUND_CUES.CLASH_WIN }));
+                break;
+            case SOUND_CUES.DUEL_SPAWN:
+                // Heavy portal tear: sub boom, sustained rumble, crack, then a
+                // bright chord that rings out like the board locking into place.
+                this.duck(true);
+                this.noise({ duration: 1.1, gain: .42, cutoff: 320, cinematic: true });
+                this.tone({ frequency: 58, endFrequency: 22, duration: 1.15, type: 'sawtooth', gain: .32, cinematic: true });
+                this.tone({ frequency: 110, endFrequency: 40, duration: .9, type: 'square', gain: .14, cinematic: true });
+                this.noise({ duration: .28, gain: .34, cutoff: 3200, delay: .06, cinematic: true });
+                this.tone({ frequency: 180, endFrequency: 55, duration: .55, delay: .05, type: 'sawtooth', gain: .2, cinematic: true });
+                [262, 330, 392, 523, 659].forEach((frequency, index) =>
+                    this.tone({
+                        frequency,
+                        endFrequency: frequency * 1.55,
+                        duration: .75,
+                        delay: 0.14 + index * .06,
+                        type: index % 2 === 0 ? 'sine' : 'triangle',
+                        gain: .11,
+                        cinematic: true
+                    }));
+                this.tone({ frequency: 880, endFrequency: 1320, duration: .55, delay: .48, type: 'sine', gain: .09, cinematic: true });
+                setTimeout(() => this.duck(false), 900);
                 break;
         }
     }

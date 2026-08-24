@@ -14,6 +14,13 @@ import {
     SPECIAL_PIECE_TYPES,
     defaultArmyPlacements
 } from './special-pieces.js';
+import {
+    captureIgnoresCheck,
+    clearMarkedOnCapture,
+    listReadyTechniques,
+    processTechniqueStatuses,
+    techniqueMoveFilter
+} from './techniques.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const squareKey = (row, col) => `${row},${col}`;
@@ -244,7 +251,14 @@ export function createMatchState(configOrOptions = {}) {
         phoenixRespawns: [],
         pendingPromotions: [],
         gameOver: null,
-        history: []
+        history: [],
+        // Formation techniques: statuses, illusions, banished pieces, per-seat kits.
+        pieceStatuses: [],
+        illusionPawns: [],
+        banished: [],
+        fieldEffects: [],
+        techniqueKits: {},
+        playerFlags: {}
     };
     if (config.format === FORMATS.STANDARD) setupStandard(state);
     else if (config.format === FORMATS.FFA) setupFfa(state);
@@ -270,12 +284,24 @@ function playableTarget(state, row, col) {
     return isPlayable(state.topology, row, targetCol) ? { row, col: targetCol } : null;
 }
 
+function boundaryLeashActive(state) {
+    if (state.activeDomain?.type === DOMAIN_TYPES.BOUNDARY) return true;
+    return (state.fieldEffects || []).some(effect =>
+        effect.kind === 'boundary-leash' && effect.turnsRemaining > 0);
+}
+
 function captureAllowed(state, piece, target, from, to) {
     if (!target || areAllies(state, piece.ownerId, target.ownerId)) return false;
     // Snake bodies block squares but cannot be captured by any piece or snake.
     if (target.type === 'snake') return false;
+    if (target.type === 'illusion-pawn') return false;
+    if (state.pieceStatuses?.some(status =>
+        status.kind === 'post-sanctuary-immune'
+        && status.row === to.row && status.col === to.col)) return false;
     if (state.activeDomain?.type === DOMAIN_TYPES.GOTHAM) return false;
-    if (state.activeDomain?.type === DOMAIN_TYPES.BOUNDARY) {
+    // Endless Boundary Domain — and Event Horizon's temporary leash — only
+    // allow adjacent (Chebyshev 1) captures. Knights cannot capture under it.
+    if (boundaryLeashActive(state)) {
         return Math.max(Math.abs(to.row - from.row), Math.abs(to.col - from.col)) === 1;
     }
     return true;
@@ -298,7 +324,7 @@ function pushUnique(moves, seen, move) {
 
 export function getPseudoMoves(state, row, col, { attacksOnly = false } = {}) {
     const piece = getPiece(state, row, col);
-    if (!piece || piece.type === 'snake') return [];
+    if (!piece || piece.type === 'snake' || piece.type === 'illusion-pawn') return [];
     const moves = [];
     const seen = new Set();
     const addQuietOrCapture = (targetRow, targetCol, { capture = true, quiet = true, leap = false } = {}) => {
@@ -345,7 +371,32 @@ export function getPseudoMoves(state, row, col, { attacksOnly = false } = {}) {
     const bishopRays = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
     const queenRays = [...rookRays, ...bishopRays];
 
-    if (piece.type === 'pawn' || piece.type === SPECIAL_PIECE_TYPES.SPEARMAN) {
+    // Spearman: only ever goes straight ahead — quiet 1–2 every turn, captures
+    // only on the forward file (never the pawn's diagonal bite).
+    if (piece.type === SPECIAL_PIECE_TYPES.SPEARMAN) {
+        const [dr, dc] = piece.forward || [-1, 0];
+        for (const distance of [1, 2]) {
+            const square = playableTarget(state, row + dr * distance, col + dc * distance);
+            if (!square) break;
+            const target = getPiece(state, square.row, square.col);
+            if (!target) {
+                if (!attacksOnly) pushUnique(moves, seen, square);
+                continue;
+            }
+            if (attacksOnly) {
+                pushUnique(moves, seen, square);
+            } else if (captureAllowed(state, piece, target, { row, col }, square)) {
+                pushUnique(moves, seen, {
+                    ...square,
+                    crackGolem: target.type === SPECIAL_PIECE_TYPES.GOLEM && !target.cracked
+                });
+            }
+            break;
+        }
+        return moves;
+    }
+
+    if (piece.type === 'pawn') {
         const [dr, dc] = piece.forward || [-1, 0];
         const left = [-dc, dr];
         for (const side of [-1, 1]) {
@@ -359,20 +410,6 @@ export function getPseudoMoves(state, row, col, { attacksOnly = false } = {}) {
                     ...square,
                     crackGolem: target?.type === SPECIAL_PIECE_TYPES.GOLEM && !target.cracked
                 });
-            }
-        }
-        if (piece.type === SPECIAL_PIECE_TYPES.SPEARMAN) {
-            const twoForward = playableTarget(state, row + dr * 2, col + dc * 2);
-            if (twoForward) {
-                const target = getPiece(state, twoForward.row, twoForward.col);
-                if (attacksOnly) {
-                    pushUnique(moves, seen, twoForward);
-                } else if (captureAllowed(state, piece, target, { row, col }, twoForward)) {
-                    pushUnique(moves, seen, {
-                        ...twoForward,
-                        crackGolem: target?.type === SPECIAL_PIECE_TYPES.GOLEM && !target.cracked
-                    });
-                }
             }
         }
         if (attacksOnly) return moves;
@@ -525,7 +562,7 @@ export function isSquareUnderAttack(state, row, col, defenderId) {
         for (let fromCol = 0; fromCol < state.topology.width; fromCol++) {
             const piece = getPiece(state, fromRow, fromCol);
             if (!piece || areAllies(state, defenderId, piece.ownerId)) continue;
-            if (state.activeDomain?.type === DOMAIN_TYPES.BOUNDARY
+            if (boundaryLeashActive(state)
                 && Math.max(Math.abs(row - fromRow), Math.abs(col - fromCol)) > 1) {
                 continue;
             }
@@ -544,6 +581,35 @@ export function isSquareUnderAttack(state, row, col, defenderId) {
 export function isInCheck(state, playerId) {
     const king = findKing(state, playerId);
     return Boolean(king && isSquareUnderAttack(state, king.row, king.col, playerId));
+}
+
+/** Enemy pieces currently attacking the given player's king. */
+export function getCheckingPieces(state, playerId) {
+    const king = findKing(state, playerId);
+    if (!king || !checksEnabled(state)) return [];
+    const checkers = [];
+    for (let fromRow = 0; fromRow < state.topology.height; fromRow += 1) {
+        for (let fromCol = 0; fromCol < state.topology.width; fromCol += 1) {
+            const piece = getPiece(state, fromRow, fromCol);
+            if (!piece || areAllies(state, playerId, piece.ownerId)) continue;
+            if (boundaryLeashActive(state)
+                && Math.max(Math.abs(king.row - fromRow), Math.abs(king.col - fromCol)) > 1) {
+                continue;
+            }
+            if (piece.type === 'snake') {
+                if (piece.segmentIndex === 0
+                    && Math.abs(king.row - fromRow) + Math.abs(king.col - fromCol) === 1) {
+                    checkers.push({ row: fromRow, col: fromCol });
+                }
+                continue;
+            }
+            if (getPseudoMoves(state, fromRow, fromCol, { attacksOnly: true })
+                .some(move => move.row === king.row && move.col === king.col)) {
+                checkers.push({ row: fromRow, col: fromCol });
+            }
+        }
+    }
+    return checkers;
 }
 
 function leavesKingInCheck(state, from, to, playerId) {
@@ -629,10 +695,14 @@ function castlingMoves(state, row, col, piece) {
 
 export function getLegalMoves(state, row, col) {
     const piece = getPiece(state, row, col);
-    if (!piece || piece.type === 'snake' || getPlayer(state, piece.ownerId)?.eliminated) return [];
+    if (!piece || piece.type === 'snake' || piece.type === 'illusion-pawn'
+        || getPlayer(state, piece.ownerId)?.eliminated) return [];
     const ordinary = getPseudoMoves(state, row, col)
         .filter(move => {
+            if (!techniqueMoveFilter(state, { row, col }, move, piece)) return false;
             const target = getPiece(state, move.row, move.col);
+            if (target?.type === 'illusion-pawn') return false;
+            if (target && captureIgnoresCheck(state, move.row, move.col)) return true;
             return (target?.type === 'king' && !areAllies(state, piece.ownerId, target.ownerId))
                 || !leavesKingInCheck(state, { row, col }, move, piece.ownerId);
         });
@@ -713,6 +783,9 @@ export function getLegalActions(state, playerId = state.currentPlayerId) {
     for (const to of getSnakeMoves(state, playerId)) actions.push({ type: 'snake-move', to });
     if (canActivateDomain(state, playerId)) {
         actions.push({ type: 'activate-domain', domain: state.domains[playerId].type });
+    }
+    for (const technique of listReadyTechniques(state, playerId)) {
+        actions.push({ type: 'activate-technique', techniqueId: technique.id });
     }
     return actions;
 }
@@ -948,7 +1021,10 @@ export function applyMove(state, fromRow, fromCol, toRow, toCol) {
             state.board[move.castle.rookFrom.row][move.castle.rookFrom.col] = null;
             state.board[move.castle.rookTo.row][move.castle.rookTo.col] = rook;
         }
-        if (captured) queuePhoenixRespawn(state, captured);
+        if (captured) {
+            clearMarkedOnCapture(state, toRow, toCol);
+            queuePhoenixRespawn(state, captured);
+        }
         if (captured?.type === 'king') eliminatePlayer(state, captured.ownerId);
         if ((piece.type === 'pawn' || piece.type === SPECIAL_PIECE_TYPES.SPEARMAN)
             && promotionReached(state, piece, toRow, toCol)) {
@@ -1140,7 +1216,15 @@ function beginDomain(state, playerId, type) {
         state.topology = expandTopology(state.topology);
         shiftBoard(state, 2);
     }
-    state.activeDomain = { type, casterId: playerId, turnsRemaining: 5 };
+    const duration = Number(state.config?.options?.domainDuration) > 0
+        ? Number(state.config.options.domainDuration)
+        : 5;
+    state.activeDomain = {
+        type,
+        casterId: playerId,
+        turnsRemaining: duration,
+        turnsTotal: duration
+    };
     state.clashWindow = {
         incumbentId: playerId,
         challengedPlayerIds: [],
@@ -1178,7 +1262,8 @@ export function collapseBattlefield(state) {
     for (let row = 0; row < state.topology.height; row++) {
         for (let col = 0; col < state.topology.width; col++) {
             const piece = getPiece(state, row, col);
-            if (piece?.type === 'pawn' && promotionReached(state, piece, row, col)
+            if ((piece?.type === 'pawn' || piece?.type === SPECIAL_PIECE_TYPES.SPEARMAN)
+                && promotionReached(state, piece, row, col)
                 && !state.pendingPromotions.some(item => item.row === row && item.col === col)) {
                 state.pendingPromotions.push({ row, col, playerId: piece.ownerId });
             }
@@ -1300,22 +1385,46 @@ function processSingularity(state, actorId) {
     return events;
 }
 
-export function finishTurn(state, actorId = state.currentPlayerId, { domainCast = false } = {}) {
-    if (actorId !== state.currentPlayerId && !domainCast) {
+export function finishTurn(state, actorId = state.currentPlayerId, {
+    domainCast = false,
+    skipStatusTicks = false
+} = {}) {
+    // domainCast / technique casts skip status & domain countdown on the cast frame.
+    const skipTicks = domainCast || skipStatusTicks;
+    if (actorId !== state.currentPlayerId && !skipTicks) {
         return { ok: false, reason: 'not current player' };
     }
-    const singularity = !domainCast && state.activeDomain?.type === DOMAIN_TYPES.SINGULARITY
+    const singularity = !skipTicks && state.activeDomain?.type === DOMAIN_TYPES.SINGULARITY
         ? processSingularity(state, actorId)
         : { pulled: [], vanished: [] };
-    const phoenix = !domainCast && !state.gameOver
+    const phoenix = !skipTicks && !state.gameOver
         ? processPhoenixRespawns(state, actorId)
         : [];
+    const techniqueTick = !skipTicks && !state.gameOver
+        ? processTechniqueStatuses(state, actorId)
+        : { illusions: [], statuses: [], returned: [] };
     let expired = null;
-    if (!domainCast && !state.gameOver && state.activeDomain?.casterId === actorId) {
+    if (!skipTicks && !state.gameOver && state.activeDomain?.casterId === actorId) {
         state.activeDomain.turnsRemaining--;
         if (state.activeDomain.turnsRemaining <= 0) {
             const type = state.activeDomain.type;
             const collapse = stopDomain(state);
+            // Sacred Procession post-sanctuary immunity activates when the Domain falls.
+            Object.entries(state.playerFlags || {}).forEach(([id, flags]) => {
+                if (flags?.postSanctuaryImmune) {
+                    for (let row = 0; row < state.topology.height; row += 1) {
+                        for (let col = 0; col < state.topology.width; col += 1) {
+                            const piece = getPiece(state, row, col);
+                            if (piece?.ownerId === id) {
+                                state.pieceStatuses.push({
+                                    row, col, kind: 'post-sanctuary-immune', turnsRemaining: 1, meta: {}
+                                });
+                            }
+                        }
+                    }
+                    flags.postSanctuaryImmune = false;
+                }
+            });
             expired = { type, collapse };
         }
     }
@@ -1328,6 +1437,7 @@ export function finishTurn(state, actorId = state.currentPlayerId, { domainCast 
         expired,
         singularity,
         phoenix,
+        techniqueTick,
         gameOver: state.gameOver,
         nextPlayerId: state.currentPlayerId
     };

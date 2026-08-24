@@ -24,7 +24,8 @@ export const SOUND_CUES = Object.freeze({
     CLASH_BEGIN: 'clash.begin',
     CLASH_IMPACT: 'clash.impact',
     CLASH_WIN: 'clash.win',
-    GAME_OVER: 'game.over'
+    GAME_OVER: 'game.over',
+    DUEL_SPAWN: 'duel.spawn'
 });
 
 export function emitSound(cue, detail = {}) {

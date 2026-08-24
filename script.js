@@ -33,6 +33,7 @@ import { showArcaneDialog } from './js/vfx/dialog-system.js';
 import { cancelCutscene } from './js/vfx/cutscene-system.js';
 import { domainLabel } from './js/vfx/domain-registry.js';
 import { createComposableController } from './js/multiplayer/composable-controller.js';
+import { createStoryMode } from './story/story-mode.js';
 
 document.addEventListener('click', event => {
     if (event.target.closest('button:not(:disabled)')) emitSound(SOUND_CUES.CLICK);
@@ -117,6 +118,7 @@ const composableController = createComposableController({
     showScreen,
     getConnectionType: () => connectionType
 });
+const storyMode = createStoryMode({ showScreen, composableController });
 
 function createVisualEvent(type, payload = {}) {
     visualEvent = {
@@ -316,6 +318,27 @@ document.getElementById('online-btn').addEventListener('click', () => {
     showScreen('connection-menu');
 });
 
+document.getElementById('story-btn').addEventListener('click', () => {
+    if (composableController.gameCode || composableController.lobby || composableController.active) {
+        composableController.reset();
+    }
+    connectionType = 'local';
+    gameMode = null;
+    storyMode.openMenu();
+});
+
+document.getElementById('story-new-btn').addEventListener('click', () => {
+    storyMode.startNew();
+});
+
+document.getElementById('story-continue-btn').addEventListener('click', () => {
+    storyMode.continueSave();
+});
+
+document.getElementById('story-back-btn').addEventListener('click', () => {
+    showScreen('main-menu');
+});
+
 document.getElementById('back-to-main').addEventListener('click', () => {
     if (composableController.gameCode || composableController.lobby || composableController.active) {
         composableController.reset();
@@ -405,7 +428,7 @@ document.getElementById('menu-btn').addEventListener('click', async () => {
 });
 
 function showScreen(screenId) {
-    const screens = [...document.querySelectorAll('.menu-screen, #game-screen')];
+    const screens = [...document.querySelectorAll('.menu-screen, #game-screen, #story-screen')];
     const incoming = document.getElementById(screenId);
     const outgoing = screens.find(screen => !screen.classList.contains('hidden') && screen !== incoming);
     emitSound(SOUND_CUES.NAVIGATE, { screen: screenId });

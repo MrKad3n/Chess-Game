@@ -8,6 +8,7 @@
     <title>Chuchustu Chess — Arcane Board</title>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="effects.css">
+    <link rel="stylesheet" href="story.css">
 </head>
 <body>
     <canvas id="fx-canvas" aria-hidden="true"></canvas>
@@ -55,8 +56,144 @@
             <h1>Chuchustu Chess</h1>
             <p class="subtitle">Choose how you want to play.</p>
             <div class="menu-buttons">
+                <button class="menu-btn" id="story-btn">Story Mode</button>
                 <button class="menu-btn" id="local-btn">Local Play</button>
                 <button class="menu-btn" id="online-btn">Online Play</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Story Mode Menu -->
+    <div id="story-menu" class="menu-screen hidden">
+        <div class="menu-container">
+            <span class="eyebrow">Act I · Chapter 1</span>
+            <h2>The World After the Gambit</h2>
+            <p class="subtitle">Seventeen years after the greatest catastrophe in recorded history, an ordinary morning begins in Whitehaven.</p>
+            <div class="menu-buttons">
+                <button class="menu-btn" id="story-new-btn">Begin the Chapter</button>
+                <button class="menu-btn hidden" id="story-continue-btn">Continue</button>
+            </div>
+            <button class="back-btn" id="story-back-btn">← Back</button>
+        </div>
+    </div>
+
+    <!-- Story Mode -->
+    <div id="story-screen" class="story-screen hidden">
+        <canvas id="story-canvas"></canvas>
+        <div id="story-prompt" class="story-prompt hidden"></div>
+
+        <div class="story-hud">
+            <div class="story-hud-block">
+                <span class="eyebrow">Location</span>
+                <strong id="story-place">Whitehaven</strong>
+            </div>
+            <div class="story-hud-block wide">
+                <span class="eyebrow">Objective</span>
+                <strong id="story-objective">—</strong>
+            </div>
+            <div class="story-hud-block">
+                <span class="eyebrow">Crowns</span>
+                <strong id="story-crowns">8c</strong>
+            </div>
+            <div class="story-hud-block">
+                <span class="eyebrow">Rank</span>
+                <strong id="story-level">1</strong>
+                <span class="story-exp-track"><span id="story-exp-bar"></span></span>
+            </div>
+            <div class="story-hud-actions">
+                <button id="story-journal-btn" class="icon-btn" type="button"
+                        title="Journal (J)" aria-label="Open journal">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <path d="M5 3.5h9.5A3.5 3.5 0 0 1 18 7v13.5H8.5A3.5 3.5 0 0 1 5 17Z"
+                              fill="none" stroke="currentColor" stroke-width="1.6"
+                              stroke-linejoin="round" />
+                        <path d="M5 17a3.5 3.5 0 0 1 3.5-3.5H18" fill="none"
+                              stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                        <path d="M9 7.5h5M9 10.5h5" fill="none" stroke="currentColor"
+                              stroke-width="1.6" stroke-linecap="round" />
+                    </svg>
+                    <span class="icon-btn-dot" aria-hidden="true"></span>
+                </button>
+                <button id="story-exit-btn" type="button">Leave</button>
+            </div>
+        </div>
+
+        <div id="story-duel-bar" class="story-duel-bar hidden" aria-live="polite">
+            <span class="eyebrow">Story Duel</span>
+            <strong id="story-battle-name">Opponent</strong>
+            <em id="story-battle-blurb"></em>
+            <button id="story-technique-btn" type="button" disabled>Technique</button>
+            <button id="story-domain-btn" class="hidden" type="button" disabled>Domain</button>
+            <button id="story-forfeit-btn" type="button">Withdraw</button>
+        </div>
+        <div class="story-duel-letterbox top" aria-hidden="true"></div>
+        <div class="story-duel-letterbox bottom" aria-hidden="true"></div>
+
+        <div id="story-toasts" class="story-toasts" aria-live="polite"></div>
+        <div id="story-title-card" class="story-title-card hidden" aria-hidden="true"></div>
+
+        <div id="story-cutscene" class="story-cutscene hidden">
+            <canvas id="story-cutscene-canvas"></canvas>
+            <div class="story-letterbox top"></div>
+            <div class="story-letterbox bottom"></div>
+            <button id="story-skip" class="story-skip" type="button">Skip ▸</button>
+        </div>
+
+        <div id="story-dialogue" class="story-dialogue hidden">
+            <div id="story-portrait" class="story-portrait hidden">
+                <canvas id="story-portrait-canvas" width="256" height="256"></canvas>
+            </div>
+            <div class="story-dialogue-body">
+                <span id="story-speaker" class="story-speaker hidden"></span>
+                <p id="story-text" class="story-text"></p>
+                <div id="story-choices" class="story-choices hidden"></div>
+                <span id="story-advance-hint" class="story-advance-hint hidden">click or press Space ▸</span>
+            </div>
+        </div>
+
+        <div id="story-journal" class="story-journal hidden">
+            <div class="story-journal-panel glass-panel">
+                <span class="eyebrow">Carried Notes</span>
+                <h2>Journal</h2>
+                <div class="story-journal-tabs" role="tablist">
+                    <button class="story-tab active" data-tab="notes" type="button" role="tab">Notes</button>
+                    <button class="story-tab" data-tab="army" type="button" role="tab">Army</button>
+                    <button class="story-tab" data-tab="manual" type="button" role="tab">Manual</button>
+                </div>
+                <div id="story-journal-body" class="story-journal-page"></div>
+                <div id="story-army-page" class="story-journal-page hidden"></div>
+                <div id="story-manual-page" class="story-journal-page hidden"></div>
+                <div class="story-journal-footer">
+                    <button id="story-journal-close" class="back-btn" type="button">Close</button>
+                    <button id="story-reset-btn" class="danger-btn" type="button">End this run</button>
+                </div>
+                <div id="story-reset-confirm" class="story-reset-confirm hidden">
+                    <strong>End the run?</strong>
+                    <p>Your rank, crowns, army, and every choice in this chapter will be erased. There is no going back.</p>
+                    <div class="story-reset-actions">
+                        <button id="story-reset-cancel" class="back-btn" type="button">Keep playing</button>
+                        <button id="story-reset-confirm-btn" class="danger-btn" type="button">Erase it all</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="story-loading" class="story-loading hidden">
+            <span class="eyebrow">Chapter One</span>
+            <strong>The World After the Gambit</strong>
+            <div class="story-loading-track"><span id="story-loading-bar"></span></div>
+            <small id="story-loading-label">Mixing pigments…</small>
+        </div>
+
+        <div id="story-fade" class="story-fade opaque hidden"></div>
+
+        <div id="story-complete" class="story-complete hidden">
+            <div class="glass-panel">
+                <span class="eyebrow">End of Act I</span>
+                <h2 id="story-complete-title">Chapter Complete</h2>
+                <p id="story-complete-line">That is every chapter written so far.</p>
+                <button class="menu-btn" id="story-complete-btn">Keep Exploring</button>
+                <button class="back-btn" id="story-complete-menu-btn">Return to the Main Menu</button>
             </div>
         </div>
     </div>
@@ -232,8 +369,8 @@
             </div>
             <div id="board-stage" class="board-stage">
                 <div class="rune-frame" aria-hidden="true">
-                    <span>ᚨ</span><span>ᛞ</span><span>ᛟ</span><span>ᛉ</span>
-                    <span>ᚱ</span><span>ᚲ</span><span>ᛏ</span><span>ᛇ</span>
+                    <span>&#x16A8;</span><span>&#x16DE;</span><span>&#x16DF;</span><span>&#x16C9;</span>
+                    <span>&#x16B1;</span><span>&#x16B2;</span><span>&#x16CF;</span><span>&#x16C7;</span>
                 </div>
                 <div id="board-viewport" class="board-viewport">
                     <div id="mirror-board-left" class="chessboard-grid mirror-board hidden" data-pane="left" role="grid" aria-label="Left refracted board"></div>
@@ -259,6 +396,13 @@
                     <span class="domain-use-status"></span>
                 </div>
             </div>
+            <div id="technique-info" class="technique-info hidden">
+                <div class="technique-control">
+                    <button id="activate-technique-btn" type="button">Formation Technique</button>
+                    <span id="technique-status">No formation ready</span>
+                </div>
+                <div id="technique-list" class="technique-list"></div>
+            </div>
             <div id="snake-info" class="snake-info hidden">
                 <p>Snake Mode: <span id="snake-player"></span></p>
                 <p>King Location: <span id="king-location"></span></p>
@@ -267,6 +411,16 @@
     </div>
 
     <div id="visual-announcer" class="sr-only" aria-live="assertive"></div>
+    <!-- Outside game-screen so story duels (stayOnScreen) can still pick targets. -->
+    <div id="technique-choice" class="technique-choice hidden" aria-modal="true" role="dialog">
+        <div class="technique-choice-panel glass-panel">
+            <span class="eyebrow">Formation</span>
+            <h3 id="technique-choice-title">Choose</h3>
+            <p id="technique-choice-blurb"></p>
+            <div id="technique-choice-options" class="technique-choice-options"></div>
+            <button id="technique-choice-cancel" class="back-btn" type="button">Cancel</button>
+        </div>
+    </div>
     <dialog id="arcane-dialog" class="arcane-dialog glass-panel">
         <span class="eyebrow">Arcane Notice</span>
         <h2 class="dialog-title">Confirm</h2>

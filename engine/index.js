@@ -33,3 +33,12 @@ export {
     restoreTopology
 } from './topology.js';
 export * from './composable-engine.js';
+export {
+    ALL_TECHNIQUE_IDS,
+    TECHNIQUE_DEFS,
+    TECHNIQUE_IDS,
+    activateTechnique,
+    canActivateTechnique,
+    listReadyTechniques,
+    techniqueLabel
+} from './techniques.js';

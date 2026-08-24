@@ -534,8 +534,119 @@ export function updateDomainPresentation(activeDomain) {
         countdown.querySelector('.countdown-domain').textContent = domainLabel(activeDomain.type);
         countdown.dataset.domain = activeDomain.type;
         countdown.querySelector('.countdown-value').textContent = activeDomain.turnsRemaining;
-        countdown.style.setProperty('--turn-progress', `${activeDomain.turnsRemaining / 5}`);
+        const total = activeDomain.turnsTotal || 5;
+        countdown.style.setProperty('--turn-progress', `${activeDomain.turnsRemaining / total}`);
     }
+}
+
+function isStoryBattle() {
+    return document.body.classList.contains('story-battle');
+}
+
+/** Story duels: longer charge, heavier rumble, bigger portal burst. */
+function storyDomainPulse(phase, detail = {}) {
+    window.dispatchEvent(new CustomEvent('chess:story-domain', {
+        detail: { phase, ...detail, timestamp: performance.now() }
+    }));
+}
+
+async function playStoryDomainActivation(context) {
+    const profile = getDomainProfile(context.domainType);
+    const colors = profile?.colors || ['#91cfff', '#765cff', '#fff'];
+    const label = domainLabel(context.domainType);
+    emitSound(SOUND_CUES.DOMAIN_BEGIN, { domain: context.domainType, story: true });
+    storyDomainPulse('charge', { domainType: context.domainType, colors });
+
+    const root = document.getElementById('cinematic-layer');
+    const title = root?.querySelector('.cinematic-title');
+    const kicker = root?.querySelector('.cinematic-kicker');
+    const name = root?.querySelector('.cinematic-name');
+    const runes = root?.querySelector('.cinematic-runes');
+    const distortion = root?.querySelector('.cinematic-distortion');
+    const backdrop = root?.querySelector('.cinematic-backdrop');
+    const bars = root ? [...root.querySelectorAll('.cinematic-letterbox')] : [];
+
+    document.body.classList.add('cinematic-running', 'cinematic-dark', 'story-domain-cast');
+    root?.classList.remove('hidden');
+    root?.setAttribute('aria-hidden', 'false');
+    if (kicker) kicker.textContent = 'Domain Expansion';
+    if (name) name.textContent = label;
+    title?.removeAttribute('style');
+
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const cx = innerWidth / 2;
+    const cy = innerHeight * 0.48;
+
+    // Slow charge — the rift gathers before it tears.
+    if (backdrop) backdrop.style.opacity = '0.92';
+    bars.forEach(bar => { bar.style.transform = 'translateY(0)'; });
+    if (runes) {
+        runes.style.opacity = '0';
+        runes.style.transform = 'scale(0.08) rotate(-80deg)';
+    }
+    await wait(420);
+    storyDomainPulse('rumble', { intensity: 10, duration: 0.55 });
+    animationSystem.shake({ intensity: 8, duration: 0.7, pattern: 'rumble' });
+    emitSound(SOUND_CUES.RUNE, { domain: context.domainType, story: true });
+
+    if (runes) {
+        runes.style.transition = 'transform 2.1s cubic-bezier(.16,1,.3,1), opacity 1.4s ease';
+        runes.style.opacity = '1';
+        runes.style.transform = 'scale(1.55) rotate(18deg)';
+    }
+    if (distortion) {
+        distortion.style.opacity = '0.85';
+        distortion.style.transform = 'scale(0.2)';
+        distortion.style.transition = 'transform 2.2s cubic-bezier(.12,.8,.2,1), opacity 2.2s ease';
+    }
+    await wait(1100);
+    storyDomainPulse('rumble', { intensity: 16, duration: 0.7 });
+    animationSystem.shake({ intensity: 14, duration: 0.85, pattern: 'rumble' });
+    await wait(900);
+
+    // Impact — portal blooms and the ground kicks.
+    if (distortion) {
+        distortion.style.transform = 'scale(2.4)';
+        distortion.style.opacity = '0';
+    }
+    particles.shockwave(cx, cy, { color: colors[0], size: 18 });
+    particles.emit({
+        x: cx,
+        y: cy,
+        count: 160,
+        colors,
+        speed: 280,
+        life: 1.8,
+        gravity: -36,
+        size: 3.2
+    });
+    emitSound(SOUND_CUES.SHOCKWAVE, { domain: context.domainType, story: true });
+    animationSystem.flash({ color: `${colors[0]}99`, duration: 0.55 });
+    animationSystem.shake({ intensity: 26, duration: 1.1, pattern: 'glitch' });
+    storyDomainPulse('impact', {
+        domainType: context.domainType,
+        colors,
+        intensity: 32,
+        duration: 1.15
+    });
+    if (title) {
+        title.style.opacity = '1';
+        title.style.transform = 'scale(1)';
+    }
+    await wait(900);
+    if (title) {
+        title.style.transition = 'opacity .45s ease, transform .45s ease, filter .45s ease';
+        title.style.opacity = '0';
+        title.style.transform = 'scale(1.18)';
+        title.style.filter = 'blur(10px)';
+    }
+    await wait(500);
+
+    document.body.classList.remove('cinematic-running', 'cinematic-dark', 'story-domain-cast');
+    root?.classList.add('hidden');
+    root?.setAttribute('aria-hidden', 'true');
+    [backdrop, runes, distortion, title, ...bars].forEach(el => el?.removeAttribute('style'));
+    storyDomainPulse('settle', { domainType: context.domainType });
 }
 
 export async function playDomainActivation(context) {
@@ -551,6 +662,10 @@ export async function playDomainActivation(context) {
             });
         }
         await runCutsceneSequence(entries, context);
+        return;
+    }
+    if (isStoryBattle()) {
+        await playStoryDomainActivation(context);
         return;
     }
     await runCutscene(context.domainType, context);
