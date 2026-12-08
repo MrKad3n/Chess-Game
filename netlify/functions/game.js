@@ -1,13 +1,13 @@
-import { neon } from '@netlify/neon';
+import { getDatabase } from '@netlify/database';
+import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/netlify-db';
+import { games } from '../../db/schema.ts';
 
-const sql = neon();
+const gameFields = { state: games.state, updated_at: games.updatedAt };
+let database;
 
-async function ensureTable() {
-  await sql`CREATE TABLE IF NOT EXISTS games (
-    code TEXT PRIMARY KEY,
-    state JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-  );`;
+function getGameDatabase() {
+  return database ??= drizzle({ client: getDatabase() });
 }
 
 const headers = {
@@ -23,15 +23,13 @@ export async function handler(event) {
   }
 
   try {
-    await ensureTable();
-
     if (event.httpMethod === 'GET') {
       const code = event.queryStringParameters?.code;
       if (!code) {
         return { statusCode: 400, headers, body: JSON.stringify({ error: 'code required' }) };
       }
 
-      const rows = await sql`SELECT state, updated_at FROM games WHERE code = ${code};`;
+      const rows = await getGameDatabase().select(gameFields).from(games).where(eq(games.code, code));
       if (rows.length === 0) {
         return { statusCode: 404, headers, body: JSON.stringify({ error: 'game not found' }) };
       }
@@ -57,14 +55,15 @@ export async function handler(event) {
         }
       }
 
-      const rows = expectedRevision == null
-        ? await sql`INSERT INTO games (code, state) VALUES (${code}, ${state})
-            ON CONFLICT (code) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
-            RETURNING state, updated_at;`
-        : await sql`INSERT INTO games (code, state) VALUES (${code}, ${state})
-            ON CONFLICT (code) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
-            WHERE COALESCE((games.state->>'revision')::int, 0) = ${Number(expectedRevision)}
-            RETURNING state, updated_at;`;
+      const rows = await getGameDatabase().insert(games).values({ code, state })
+        .onConflictDoUpdate({
+          target: games.code,
+          set: { state: sql`excluded.state`, updatedAt: sql`now()` },
+          setWhere: expectedRevision == null
+            ? undefined
+            : sql`coalesce((${games.state}->>'revision')::int, 0) = ${Number(expectedRevision)}`
+        })
+        .returning(gameFields);
 
       if (!rows.length) {
         return { statusCode: 409, headers, body: JSON.stringify({ error: 'revision conflict' }) };

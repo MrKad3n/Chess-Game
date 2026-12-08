@@ -1,3 +1,6 @@
+[build]
+command = "npm ci --omit=dev --no-audit --no-fund"
+
 [functions]
 directory = "netlify/functions"
 node_bundler = "esbuild"
